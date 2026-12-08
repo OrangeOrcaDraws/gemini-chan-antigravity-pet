@@ -356,11 +356,11 @@ body:not(:has(#ring-report:not([hidden]))) #context-ring:is(:hover, :focus-visib
   to { opacity: 0; transform: translateY(-15px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #context-ring:not([data-has-usage]) .quota-progress { opacity: 0; }
-#context-ring .quota-progress { transition: none; }
-  .bubble.popping { animation: none; }
-  .compaction-amount { animation: none; }
-  #frames { transform: none !important; will-change: auto; }
+  :root:not([data-ignore-reduced-motion]) #context-ring:not([data-has-usage]) .quota-progress { opacity: 0; }
+  :root:not([data-ignore-reduced-motion]) #context-ring .quota-progress { transition: none; }
+  :root:not([data-ignore-reduced-motion]) .bubble.popping { animation: none; }
+  :root:not([data-ignore-reduced-motion]) .compaction-amount { animation: none; }
+  :root:not([data-ignore-reduced-motion]) #frames { transform: none !important; will-change: auto; }
 }
 
 

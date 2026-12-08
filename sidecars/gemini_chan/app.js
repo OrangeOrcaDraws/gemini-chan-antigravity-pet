@@ -10,7 +10,19 @@ const actionButtons = new Map();
 const imageCache = new Map();
 const videoCache = new Map();
 const placeholder = $('sprite').querySelector('.placeholder').cloneNode(true);
-const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const reducedMotionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+const motionListeners = new Set();
+const motion = {
+  get matches() { return !data?.display?.ignoreReducedMotion && reducedMotionQuery.matches; },
+  addEventListener(type, listener) {
+    if (type === 'change') motionListeners.add(listener);
+    reducedMotionQuery.addEventListener(type, listener);
+  },
+  removeEventListener(type, listener) {
+    if (type === 'change') motionListeners.delete(listener);
+    reducedMotionQuery.removeEventListener(type, listener);
+  }
+};
 const quotaRows = new Map();
 let data;
 let shown;
@@ -20,7 +32,7 @@ const label = (key, values) => t(language, key, values);
 const sound = createSoundPlayer(window.AudioContext, () => Boolean(data?.settings.sfxEnabled));
 const displaySwitches = ['showPet', 'showQuotaRing', 'showContextRing'];
 const settingSwitches = [...displaySwitches, 'alwaysOnTop', 'showSidecarDesktopControls', 'showSidecarContextCard',
-  'showSidecarQuotaCard', 'checkUpdates', 'showBubble', 'quietBubbles', 'sfxEnabled'];
+  'showSidecarQuotaCard', 'checkUpdates', 'showBubble', 'quietBubbles', 'sfxEnabled', 'ignoreReducedMotion'];
 const settingChoices = ['side', 'scale', 'contextRingMode', 'quotaSelection', 'language'];
 let contextKey;
 let quoteTimer;
@@ -384,6 +396,10 @@ function setLanguage(value) {
 function render(snapshot) {
   const previous = data;
   data = snapshot;
+  const ignoreReducedMotion = Boolean(snapshot.display?.ignoreReducedMotion);
+  const motionChanged = Boolean(previous?.display?.ignoreReducedMotion) !== ignoreReducedMotion;
+  document.documentElement.toggleAttribute?.('data-ignore-reduced-motion', ignoreReducedMotion);
+  if (motionChanged) for (const listener of motionListeners) listener();
   const newLanguage = normalizeLanguage(snapshot.language) !== language;
   if (newLanguage) {
     setLanguage(snapshot.language);

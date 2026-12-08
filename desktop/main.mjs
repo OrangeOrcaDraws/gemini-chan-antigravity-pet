@@ -244,7 +244,7 @@ async function start() {
     if (exiting || window.isDestroyed() || page.isCrashed()) return;
     syncConfig(forceConfig);
     syncToy();
-    const { showPet, showQuotaRing, showContextRing: showContext, language, sfxEnabled, contextRingMode } = presentation;
+    const { showPet, showQuotaRing, showContextRing: showContext, language, sfxEnabled, contextRingMode, ignoreReducedMotion } = presentation;
     // Desktop playback schedules its own idle actions while the adapter tracks work and quotas.
     const snapshot = source.snapshot(false, quotaSelection, true);
     const now = Date.now();
@@ -334,7 +334,7 @@ async function start() {
       quotaRows = rows;
     }
     const next = { action, side: layoutSide, conversationId: visibleConversation, showBubble: settings.showBubble,
-      showPet, showQuotaRing, language, sfxEnabled, patCount, sleepyTapCount, compaction,
+      showPet, showQuotaRing, language, sfxEnabled, ignoreReducedMotion, patCount, sleepyTapCount, compaction,
       playbackToken: clip?.token,
       quotaFraction: snapshot.primaryPool?.fraction,
       quotaLabel: snapshot.primaryPool?.name ?? quotaEntries.find(entry => entry.id === quotaSelection)?.name, quotaRows,
@@ -481,6 +481,7 @@ async function start() {
       ] },
       shared('Automatic Bubbles', 'showBubble'),
       shared('Sound Effects', 'sfxEnabled'),
+      shared('Ignore Reduced Motion', 'ignoreReducedMotion'),
       { label: label('Language'), submenu: Object.entries(languages).map(([id, name]) => ({
         label: name, type: 'radio', checked: id === language, click: () => changePresentation('language', id)
       })) },

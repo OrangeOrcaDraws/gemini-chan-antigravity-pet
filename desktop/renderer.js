@@ -46,7 +46,12 @@ const contextSecondary = contextRing.querySelector('small');
 const contextOrigin = contextRing.querySelector('.context-origin');
 const contextTip = contextRing.querySelector('.context-tip');
 const toy = document.getElementById('toy');
-const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const reducedMotionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+const motion = {
+  get matches() { return !state?.ignoreReducedMotion && reducedMotionQuery.matches; },
+  addEventListener: (...args) => reducedMotionQuery.addEventListener(...args),
+  removeEventListener: (...args) => reducedMotionQuery.removeEventListener(...args)
+};
 const playToy = createToyRenderer(toy, character, motion, api.toyNear);
 const images = new Map();
 const quotes = createQuoteThrottle(showQuote);
@@ -408,6 +413,8 @@ function render(next) {
   const previous = state;
   state = next;
   const visibilityChanged = previous?.showPet !== next.showPet;
+  const motionChanged = Boolean(previous?.ignoreReducedMotion) !== Boolean(next.ignoreReducedMotion);
+  document.documentElement.toggleAttribute('data-ignore-reduced-motion', Boolean(next.ignoreReducedMotion));
   const languageChanged = previous?.language !== next.language;
   const conversationChanged = previous?.conversationId !== next.conversationId;
   if (visibilityChanged) {
@@ -426,7 +433,7 @@ function render(next) {
   const actionChanged = previous?.action.id !== next.action.id || previous.playbackToken !== next.playbackToken;
   const patted = previous && previous.patCount !== next.patCount;
   if (next.showPet && (actionChanged || visibilityChanged)) video.load(next.action, next.playbackToken);
-  if (visibilityChanged) syncAnimation();
+  if (visibilityChanged || motionChanged) syncAnimation();
   if (patted && next.showPet) {
     makeHearts();
     kick(-2.7);

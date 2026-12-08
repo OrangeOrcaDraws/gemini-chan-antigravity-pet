@@ -2619,7 +2619,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
     language: 'zh', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
     side: 'right', scale: 1.2, quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false,
-    checkUpdates: true, autoMode: true, pinned: null, revision: 1
+    checkUpdates: true, autoMode: true, ignoreReducedMotion: false, pinned: null, revision: 1
   });
   assert.equal(readPresentation(oldPresentation).showPet, false);
   writeJson(oldPresentation, { language: 'en' });
@@ -4267,4 +4267,15 @@ test('sidecar update routes keep checks anonymous, respect the persisted switch,
       AbortSignal.timeout = delay => { timeoutMs = delay; return originalTimeout(delay); };
     `
   });
+});
+
+test('ignoreReducedMotion defaults to false, validates booleans, and has ja/zh translations', ctx => {
+  const { runtime } = bridge(ctx);
+  const configPath = join(runtime, 'unified-config.json');
+  assert.equal(readUnifiedConfig(configPath).ignoreReducedMotion, false);
+  assert.equal(setUnifiedConfig({ ignoreReducedMotion: 'yes' }, configPath), false);
+  assert.equal(setUnifiedConfig({ ignoreReducedMotion: true }, configPath), true);
+  assert.equal(readUnifiedConfig(configPath).ignoreReducedMotion, true);
+  assert.equal(translate('ja', 'Ignore Reduced Motion'), 'OS のアニメーション設定を無視');
+  assert.equal(translate('zh', 'Ignore Reduced Motion'), '忽略系统减少动画设置');
 });

@@ -582,9 +582,9 @@ h1 span { color: var(--accent); }
   100% { opacity: 0; transform: translate(var(--drift), -65px) scale(1.15); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sprite { animation: none; }
-  .bubble.popping { animation: none; }
-  .heart { animation: none; transform: translate(var(--drift), -16px); }
+  :root:not([data-ignore-reduced-motion]) .sprite { animation: none; }
+  :root:not([data-ignore-reduced-motion]) .bubble.popping { animation: none; }
+  :root:not([data-ignore-reduced-motion]) .heart { animation: none; transform: translate(var(--drift), -16px); }
 }
 @media (max-width: 240px) {
   .panel { padding-inline: 7px; }
