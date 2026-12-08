@@ -8,6 +8,7 @@ let activeTab = 'conversations';
 let selectedConversationId = null;
 let lastFocusRequestId = 0;
 let toastTimer;
+let closeTimer;
 let countdownTimer;
 
 const label = (key, values) => t(state.language, key, values);
@@ -212,6 +213,7 @@ function render(next) {
 
   if (next.focusRequestId && next.focusRequestId !== lastFocusRequestId) {
     lastFocusRequestId = next.focusRequestId;
+    clearTimeout(closeTimer);
     if (next.focusConversationId) {
       selectedConversationId = next.focusConversationId;
       renderConversations();
@@ -266,6 +268,8 @@ $('reply-form').addEventListener('submit', async event => {
     if (result?.ok) {
       $('reply-input').value = '';
       showToast(label('Sent'));
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => api.close(), 320);
     } else {
       showToast(result?.error || label('Failed to send'), true);
     }
@@ -288,6 +292,8 @@ $('new-chat-form').addEventListener('submit', async event => {
       $('new-chat-input').value = '';
       showToast(label('Sent'));
       switchTab('conversations');
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => api.close(), 320);
     } else {
       showToast(result?.error || label('Failed to send'), true);
     }

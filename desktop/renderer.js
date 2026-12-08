@@ -529,10 +529,7 @@ document.addEventListener('contextmenu', event => {
   event.preventDefault();
   api.menu();
 });
-character.addEventListener('dblclick', () => {
-  if (state?.toy) api.putToyAway();
-  else api.openHub();
-});
+character.addEventListener('dblclick', () => { if (state?.toy) api.putToyAway(); });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   popover.close();

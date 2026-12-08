@@ -4290,8 +4290,15 @@ test('live conversation stack, hub popup, and opt-in quick-approve settings wire
   const desktopMain = readFileSync(join(root, 'desktop/main.mjs'), 'utf8');
   assert.match(desktopMain, /stackWindow/);
   assert.match(desktopMain, /hubSize = \{ width: 320, height: 336 \}/);
+  assert.match(desktopMain, /hubWindow\.on\('blur'/);
+  assert.match(desktopMain, /lastStackBoundsKey/);
+  assert.match(desktopMain, /if \(!wasVisible\)/);
   const desktopRenderer = readFileSync(join(root, 'desktop/renderer.js'), 'utf8');
   assert.match(desktopRenderer, /api\.toggleClickOverlays\(\);\s*api\.headpat\(\);/);
+  assert.doesNotMatch(desktopRenderer, /dblclick[\s\S]{0,80}openHub/);
+
+  const hubJs = readFileSync(join(root, 'desktop/hub.js'), 'utf8');
+  assert.match(hubJs, /setTimeout\(\(\) => api\.close\(\), 320\)/);
 
   const stackHtml = readFileSync(join(root, 'desktop/stack.html'), 'utf8');
   assert.match(stackHtml, /Content-Security-Policy/);
