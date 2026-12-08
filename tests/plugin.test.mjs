@@ -2616,7 +2616,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
   writeJson(join(directory, 'quota-selection.json'), { id: 'claude:weekly' });
   assert.deepEqual(readUnifiedConfig(path), {
     showPet: false, showQuotaRing: true, showContextRing: false, lastActiveDesktopMask: 2,
-    language: 'zh', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
+    language: 'zh', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false, showDockIcon: false,
     side: 'right', scale: 1.2, quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false,
     checkUpdates: true, autoMode: true, pinned: null, revision: 1
@@ -4267,4 +4267,29 @@ test('sidecar update routes keep checks anonymous, respect the persisted switch,
       AbortSignal.timeout = delay => { timeoutMs = delay; return originalTimeout(delay); };
     `
   });
+});
+
+test('showDockIcon hides macOS Dock by default, validates booleans, and wires Dock/Taskbar toggles', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'gemini-dock-toggle-'));
+  t.after(() => rmSync(directory, { recursive: true }));
+  const configPath = join(directory, 'unified-config.json');
+  assert.equal(readUnifiedConfig(configPath).showDockIcon, false);
+  assert.equal(setUnifiedConfig({ showDockIcon: 'yes' }, configPath), false);
+  assert.equal(setUnifiedConfig({ showDockIcon: true }, configPath), true);
+  assert.equal(readUnifiedConfig(configPath).showDockIcon, true);
+
+  const sidecarHtml = readFileSync(join(root, 'sidecars/gemini_chan/index.html'), 'utf8');
+  assert.ok(sidecarHtml.includes('id="pref-showDockIcon"'));
+
+  const desktopMain = readFileSync(join(root, 'desktop/main.mjs'), 'utf8');
+  assert.match(desktopMain, /app\.dock\?\.hide\(\)/);
+  assert.match(desktopMain, /app\.dock\?\.show\(\)/);
+  assert.match(desktopMain, /window\.setSkipTaskbar\(!show\)/);
+  assert.match(desktopMain, /skipTaskbar: !presentation\.showDockIcon/);
+
+  for (const lang of ['en', 'zh', 'ja']) {
+    assert.ok(translate(lang, 'Show Dock Icon').length > 0);
+    assert.ok(translate(lang, 'Show Taskbar Icon').length > 0);
+    assert.ok(translate(lang, 'Show Dock / Taskbar Icon').length > 0);
+  }
 });

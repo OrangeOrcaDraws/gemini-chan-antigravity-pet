@@ -89,7 +89,7 @@ export const desktopScales = [0.6, 0.8, 1, 1.2, 1.4];
 const allDesktopItems = (1 << displayKeys.length) - 1;
 const booleanDefaults = {
   showPet: true, showQuotaRing: true, showContextRing: true,
-  sfxEnabled: false, showBubble: true, quietBubbles: true, alwaysOnTop: true,
+  sfxEnabled: false, showBubble: true, quietBubbles: true, alwaysOnTop: true, showDockIcon: false,
   showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: true, checkUpdates: true, autoMode: true
 };
 const pinnableActions = new Set(JSON.parse(readFileSync(new URL('../sidecars/gemini_chan/actions.json', import.meta.url), 'utf8'))

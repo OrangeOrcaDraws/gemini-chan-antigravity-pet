@@ -19,7 +19,7 @@ let pickers;
 const label = (key, values) => t(language, key, values);
 const sound = createSoundPlayer(window.AudioContext, () => Boolean(data?.settings.sfxEnabled));
 const displaySwitches = ['showPet', 'showQuotaRing', 'showContextRing'];
-const settingSwitches = [...displaySwitches, 'alwaysOnTop', 'showSidecarDesktopControls', 'showSidecarContextCard',
+const settingSwitches = [...displaySwitches, 'alwaysOnTop', 'showDockIcon', 'showSidecarDesktopControls', 'showSidecarContextCard',
   'showSidecarQuotaCard', 'checkUpdates', 'showBubble', 'quietBubbles', 'sfxEnabled'];
 const settingChoices = ['side', 'scale', 'contextRingMode', 'quotaSelection', 'language'];
 let contextKey;

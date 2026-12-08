@@ -36,6 +36,7 @@ const groups = [
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 if (x11) app.commandLine.appendSwitch('ozone-platform', 'x11');
+if (mac && !readUnifiedConfig().showDockIcon) app.dock?.hide();
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   process.on('uncaughtExceptionMonitor', (error, origin) => log(origin, error));
@@ -114,7 +115,7 @@ async function start() {
     ...baseSize, title: character.name, icon: character.logoPath,
     transparent: true, backgroundColor: '#00000000', frame: false, hasShadow: false,
     resizable: false, maximizable: false, fullscreenable: false,
-    focusable: false, thickFrame: false, skipTaskbar: true, show: false,
+    focusable: false, thickFrame: false, skipTaskbar: !presentation.showDockIcon, show: false,
     ...(mac && { type: 'panel', enableLargerThanScreen: true }),
     webPreferences: { preload: localFile('./preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
   });
@@ -137,8 +138,19 @@ async function start() {
     window.setWindowButtonVisibility(false);
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   }
-  setAlwaysOnTop();
-  setMouseIgnored(true);
+  function syncDockVisibility(show) {
+    if (mac) {
+      if (show) void app.dock?.show();
+      else app.dock?.hide();
+      if (!window.isDestroyed()) {
+        window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+        setAlwaysOnTop();
+        if (window.isVisible()) window.showInactive();
+      }
+    } else if (!window.isDestroyed()) {
+      window.setSkipTaskbar(!show);
+    }
+  }
 
   function setAlwaysOnTop() {
     if (settings.alwaysOnTop) window.setAlwaysOnTop(true, 'screen-saver', 1);
@@ -151,6 +163,9 @@ async function start() {
     else window.setIgnoreMouseEvents(false);
     ignoringMouse = value;
   }
+
+  setAlwaysOnTop();
+  setMouseIgnored(true);
 
   function syncInput(cursor) {
     if (!window.isDestroyed() && !drag && window.isVisible() && position) {
@@ -222,6 +237,9 @@ async function start() {
     if (settings.alwaysOnTop !== presentation.alwaysOnTop) {
       settings.alwaysOnTop = presentation.alwaysOnTop;
       setAlwaysOnTop();
+    }
+    if (previous.showDockIcon !== presentation.showDockIcon) {
+      syncDockVisibility(presentation.showDockIcon);
     }
     settings.showBubble = presentation.showBubble;
     settings.quietBubbles = presentation.quietBubbles;
@@ -422,6 +440,7 @@ async function start() {
     else {
       place();
       window.showInactive();
+      syncDockVisibility(presentation.showDockIcon);
       syncInput();
     }
     update();
@@ -463,6 +482,7 @@ async function start() {
       shared('Show Pet', 'showPet'),
       shared('Show Quota Ring', 'showQuotaRing'),
       shared('Show Context Ring', 'showContextRing'),
+      shared(mac ? 'Show Dock Icon' : 'Show Taskbar Icon', 'showDockIcon'),
       { label: label('Quota Ring'), submenu: quotaEntries.map(({ id, name }) => ({
         label: quotaName(language, name), type: 'radio', checked: prefs.quotaSelection === id,
         click: () => changePresentation('quotaSelection', id)
@@ -676,6 +696,7 @@ async function start() {
   place();
   log('Desktop pet started', { platform: process.platform, scale: windowScale, position });
   window.showInactive();
+  syncDockVisibility(presentation.showDockIcon);
   syncInput();
   configMonitor = watchUnifiedConfig(() => update());
   update();
