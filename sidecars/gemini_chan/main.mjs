@@ -447,7 +447,10 @@ app.api('/api/conversation/visible', data => {
 function saveShared(data, patch) {
   if (!setUnifiedConfig(patch)) return jsonResponse({ error: 'Invalid setting or storage busy.' }, 400);
   const config = readUnifiedConfig();
-  if (displayKeys.some(key => Object.hasOwn(patch, key))) reconcileDesktop(config);
+  if (displayKeys.some(key => Object.hasOwn(patch, key)) ||
+      Object.hasOwn(patch, 'quotaRingDisplay') || Object.hasOwn(patch, 'contextRingDisplay')) {
+    reconcileDesktop(config);
+  }
   if (patch.checkUpdates === true) void updates.check();
   return snapshot(data);
 }

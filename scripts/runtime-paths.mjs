@@ -86,6 +86,8 @@ export function isDesktopSide(side) {
 
 export const displayKeys = ['showPet', 'showQuotaRing', 'showContextRing'];
 export const desktopScales = [0.6, 0.8, 1, 1.2, 1.4];
+const ringDisplayModes = ['always', 'click', 'hidden'];
+const isRingDisplay = value => ringDisplayModes.includes(value);
 const allDesktopItems = (1 << displayKeys.length) - 1;
 const booleanDefaults = {
   showPet: true, showQuotaRing: true, showContextRing: true,
@@ -101,12 +103,21 @@ const validators = {
   scale: value => desktopScales.includes(value),
   quotaSelection: isQuotaSelection,
   pinned: value => value === null || pinnableActions.has(value),
-  contextRingMode: value => value === 'percent' || value === 'tokens'
+  contextRingMode: value => value === 'percent' || value === 'tokens',
+  quotaRingDisplay: isRingDisplay,
+  contextRingDisplay: isRingDisplay
 };
 const lockWait = new Int32Array(new SharedArrayBuffer(4));
 
 export function desktopMask(config) {
   return displayKeys.reduce((mask, key, index) => mask | (config[key] ? 1 << index : 0), 0);
+}
+
+function normalizeRingDisplay(mode, visible) {
+  if (!isRingDisplay(mode)) return visible ? 'always' : 'hidden';
+  if (!visible && mode === 'always') return 'hidden';
+  if (visible && mode === 'hidden') return 'always';
+  return mode;
 }
 
 function normalizeConfig(data) {
@@ -116,6 +127,8 @@ function normalizeConfig(data) {
   const savedMask = data?.lastActiveDesktopMask;
   return {
     ...visibility,
+    quotaRingDisplay: normalizeRingDisplay(data?.quotaRingDisplay, visibility.showQuotaRing),
+    contextRingDisplay: normalizeRingDisplay(data?.contextRingDisplay, visibility.showContextRing),
     pinned: pinnableActions.has(data?.pinned) ? data.pinned : null,
     lastActiveDesktopMask: mask || (Number.isInteger(savedMask) && savedMask > 0 && savedMask <= allDesktopItems
       ? savedMask : allDesktopItems),
@@ -258,7 +271,17 @@ export function setUnifiedConfig(patch, path = unifiedConfigPath) {
   if (!entries.length || !entries.every(([key, value]) => Object.hasOwn(validators, key) && validators[key](value))) {
     return false;
   }
-  return changeConfig(path, () => patch);
+  return changeConfig(path, current => {
+    const next = { ...patch };
+    for (const [modeKey, boolKey] of [['quotaRingDisplay', 'showQuotaRing'], ['contextRingDisplay', 'showContextRing']]) {
+      if (Object.hasOwn(next, modeKey) && !Object.hasOwn(next, boolKey)) {
+        next[boolKey] = next[modeKey] !== 'hidden';
+      } else if (Object.hasOwn(next, boolKey) && !Object.hasOwn(next, modeKey)) {
+        next[modeKey] = next[boolKey] ? (current[modeKey] === 'click' ? 'click' : 'always') : 'hidden';
+      }
+    }
+    return next;
+  });
 }
 
 export function toggleDesktopMask(path = unifiedConfigPath) {

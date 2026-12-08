@@ -2616,6 +2616,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
   writeJson(join(directory, 'quota-selection.json'), { id: 'claude:weekly' });
   assert.deepEqual(readUnifiedConfig(path), {
     showPet: false, showQuotaRing: true, showContextRing: false, lastActiveDesktopMask: 2,
+    quotaRingDisplay: 'always', contextRingDisplay: 'hidden',
     language: 'zh', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
     side: 'right', scale: 1.2, quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false,
@@ -4267,4 +4268,45 @@ test('sidecar update routes keep checks anonymous, respect the persisted switch,
       AbortSignal.timeout = delay => { timeoutMs = delay; return originalTimeout(delay); };
     `
   });
+});
+
+test('3-state ring display supports always/click/hidden, two-way syncs booleans, and coexists with single-click headpat', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'gemini-ring-click-'));
+  t.after(() => rmSync(directory, { recursive: true }));
+  const configPath = join(directory, 'unified-config.json');
+  const defaults = readUnifiedConfig(configPath);
+  assert.equal(defaults.quotaRingDisplay, 'always');
+  assert.equal(defaults.contextRingDisplay, 'always');
+  assert.equal(setUnifiedConfig({ quotaRingDisplay: 'sometimes' }, configPath), false);
+  assert.equal(setUnifiedConfig({ contextRingDisplay: 1 }, configPath), false);
+
+  assert.equal(setUnifiedConfig({ quotaRingDisplay: 'click', contextRingDisplay: 'hidden' }, configPath), true);
+  const updated = readUnifiedConfig(configPath);
+  assert.equal(updated.quotaRingDisplay, 'click');
+  assert.equal(updated.showQuotaRing, true);
+  assert.equal(updated.contextRingDisplay, 'hidden');
+  assert.equal(updated.showContextRing, false);
+
+  assert.equal(setUnifiedConfig({ showContextRing: true }, configPath), true);
+  assert.equal(readUnifiedConfig(configPath).contextRingDisplay, 'always');
+  assert.equal(setUnifiedConfig({ showQuotaRing: false }, configPath), true);
+  assert.equal(readUnifiedConfig(configPath).quotaRingDisplay, 'hidden');
+
+  const sidecarHtml = readFileSync(join(root, 'sidecars/gemini_chan/index.html'), 'utf8');
+  assert.ok(sidecarHtml.includes('id="pref-quotaRingDisplay"'));
+  assert.ok(sidecarHtml.includes('id="pref-contextRingDisplay"'));
+  assert.match(sidecarHtml, /<option value="click" data-text="Click to Show">/);
+
+  const desktopMain = readFileSync(join(root, 'desktop/main.mjs'), 'utf8');
+  assert.match(desktopMain, /\['Always Show', 'always'\], \['Click to Show', 'click'\], \['Hide', 'hidden'\]/);
+
+  const desktopRenderer = readFileSync(join(root, 'desktop/renderer.js'), 'utf8');
+  assert.match(desktopRenderer, /function togglePetRings\(\)/);
+  assert.match(desktopRenderer, /togglePetRings\(\);\s*api\.headpat\(\);/);
+
+  for (const lang of ['en', 'zh', 'ja']) {
+    assert.ok(translate(lang, 'Always Show').length > 0);
+    assert.ok(translate(lang, 'Click to Show').length > 0);
+    assert.ok(translate(lang, 'Hide').length > 0);
+  }
 });

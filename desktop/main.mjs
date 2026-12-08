@@ -209,6 +209,8 @@ async function start() {
         (!presentation.showBubble && !currentQuote?.interactive)) currentQuote = undefined;
     if (previous.showPet && !presentation.showPet) toy.select(null);
     if (previous.side !== presentation.side || previous.scale !== presentation.scale ||
+        previous.quotaRingDisplay !== presentation.quotaRingDisplay ||
+        previous.contextRingDisplay !== presentation.contextRingDisplay ||
         displayKeys.some(key => previous[key] !== presentation[key])) {
       settings.side = presentation.side;
       settings.scale = presentation.scale;
@@ -335,6 +337,8 @@ async function start() {
     }
     const next = { action, side: layoutSide, conversationId: visibleConversation, showBubble: settings.showBubble,
       showPet, showQuotaRing, language, sfxEnabled, patCount, sleepyTapCount, compaction,
+      quotaRingDisplay: presentation.quotaRingDisplay,
+      contextRingDisplay: presentation.contextRingDisplay,
       playbackToken: clip?.token,
       quotaFraction: snapshot.primaryPool?.fraction,
       quotaLabel: snapshot.primaryPool?.name ?? quotaEntries.find(entry => entry.id === quotaSelection)?.name, quotaRows,
@@ -461,8 +465,14 @@ async function start() {
         }
       } },
       shared('Show Pet', 'showPet'),
-      shared('Show Quota Ring', 'showQuotaRing'),
-      shared('Show Context Ring', 'showContextRing'),
+      { label: label('Show Quota Ring'), submenu: [['Always Show', 'always'], ['Click to Show', 'click'], ['Hide', 'hidden']].map(([key, mode]) => ({
+        label: label(key), type: 'radio', checked: prefs.quotaRingDisplay === mode,
+        click: () => changePresentation('quotaRingDisplay', mode)
+      })) },
+      { label: label('Show Context Ring'), submenu: [['Always Show', 'always'], ['Click to Show', 'click'], ['Hide', 'hidden']].map(([key, mode]) => ({
+        label: label(key), type: 'radio', checked: prefs.contextRingDisplay === mode,
+        click: () => changePresentation('contextRingDisplay', mode)
+      })) },
       { label: label('Quota Ring'), submenu: quotaEntries.map(({ id, name }) => ({
         label: quotaName(language, name), type: 'radio', checked: prefs.quotaSelection === id,
         click: () => changePresentation('quotaSelection', id)
