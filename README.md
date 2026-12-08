@@ -25,7 +25,7 @@
 - **29 WebM animated states.** The sidebar and floating desktop pet share 29 bundled transparent VP9 WebM animations, with PNG frames as fallback.
 - **Live Model Quota & Context (CTX) dual rings.** Tracks your native Gemini and Claude/GPT weekly & 5-hour quotas alongside live per-conversation context usage (`used / limit` & cache hit rate) with zero token cost. Click any quota row in the sidebar to bind the desktop Quota ring, and click either desktop ring to toggle its detail card.
 - **Flexible display modes (including rings-only mode).** Independently toggle **Show Pet**, **Show Quota Ring**, and **Show Context Ring**. Hide the character to keep a compact, draggable dual-meter widget on your desktop, or hide the rings to keep only Gemini-chan.
-- **English, 中文, and 日本語 built in.** Switch languages from either the sidebar or desktop menu for full UI, menus, meter details, and all 29 action quote pools.
+- **English, 简体中文, 繁體中文, and 日本語 built in.** Switch languages from either the sidebar or desktop menu for full UI, menus, meter details, and all 29 action quote pools.
 - **Quiet rainbow-glow bubbles & gentle wind-chime SFX.** Unified dark slate bubbles with a soft Gemini rainbow border announce key task/quota moments without spamming your screen. Optional Web Audio SFX play subtle wind-chime / marimba tones tailored to headpats, work pokes, and task completions.
 - **Interactive reactions & desk toys.** Pet her while idle, poke her while she is working for a quick “busy coding” reaction, or pull out a Feather Wand / Yarn Ball on the desktop. Pin any pose and click **↺ Auto** anytime to resume following Antigravity.
 - **Zero prompt context & easy to extend.** All hook, quota, and context tracking stay local and out of your model prompt. Add custom quotes via `custom-quotes.json` (EN/ZH/JA) or add new actions in `actions.json`.
@@ -170,7 +170,7 @@ Create `custom-quotes.json` in `~/.antigravity-gemini-chan/` on macOS or Linux, 
 }
 ```
 
-The original `states` and `ambient` entries extend the English pools. Add the same shape under `languages.zh` or `languages.ja` for Chinese or Japanese lines. Both views skip duplicates and blank entries. Reopen the pane or restart the desktop app to load your edits.
+The original `states` and `ambient` entries extend the English pools. Add the same shape under `languages.zh`, `languages["zh-TW"]`, or `languages.ja` for Simplified Chinese, Traditional Chinese, or Japanese lines. Both views skip duplicates and blank entries. Reopen the pane or restart the desktop app to load your edits.
 
 ## Adding Your Own States
 

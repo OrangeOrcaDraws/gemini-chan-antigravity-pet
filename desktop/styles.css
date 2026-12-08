@@ -108,7 +108,7 @@ body[data-side="right"] .bubble[data-bubble-style="thought"] .quote-line::after 
   cursor: pointer;
 }
 #quote.is-popping { pointer-events: none; }
-html:is([lang="zh"], [lang="ja"]) #quote.bubble { font-size: 18px; }
+html:is([lang="zh"], [lang="zh-TW"], [lang="ja"]) #quote.bubble { font-size: 18px; }
 #ring-report {
   pointer-events: auto;
   width: 236px;

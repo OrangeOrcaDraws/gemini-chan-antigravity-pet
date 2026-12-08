@@ -38,6 +38,12 @@ const localizedWork = {
     wrench: '等等，螺丝还差半圈！', sweat: '一件一件来嘛～',
     holo_desk: '等等，爪子还在键盘上！', holo_panels: '等等，我在排面板呢！'
   },
+  'zh-TW': {
+    coding: '正在寫程式呢，別戳我啦～', thinking: '噓，思路馬上就接上啦。',
+    searching: '找到線索了，等我一下！', reading: '等一下嘛，我正看著呢。',
+    wrench: '等等，螺絲還差半圈！', sweat: '一件一件來嘛～',
+    holo_desk: '等等，爪子還在鍵盤上！', holo_panels: '等等，我在排面板呢！'
+  },
   ja: {
     coding: 'コーディング中だよ、つつかないで〜。', thinking: 'しーっ、考え中なの。',
     searching: '手がかり見つけた！ ちょっと待ってね。', reading: '読んでるところだから、ちょっと待って〜。',
@@ -49,6 +55,7 @@ const localizedWork = {
 const toyReplies = {
   en: { feather: 'Ooh! Catch it!', yarn: 'Nya~!' },
   zh: { feather: '哇，抓到了！', yarn: '喵！毛线球别跑～' },
+  'zh-TW': { feather: '哇，抓到了！', yarn: '喵！毛線球別跑～' },
   ja: { feather: 'やった、キャッチ！', yarn: 'にゃっ、毛糸玉まて〜！' }
 };
 

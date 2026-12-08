@@ -90,7 +90,7 @@ test('all five desktop sizes appear in the drawer and size the window and its zo
   assert.match(main, /submenu: desktopScales\.map/);
   for (const [index, [, scale, label]] of options.entries()) {
     assert.ok(main.includes("'" + label + "'"));
-    for (const language of ['zh', 'ja']) assert.notEqual(translate(language, label), label);
+    for (const language of ['zh', 'zh-TW', 'ja']) assert.notEqual(translate(language, label), label);
     assert.deepEqual(desktopWindowSize(Number(scale), { width: 1024, height: 768 }), {
       scale: Number(scale), width: 384 + index * 128, height: 192 + index * 64
     });
@@ -614,7 +614,7 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
   assert.ok(toggles.at(-1).activatedAt > focusReport.activatedAt);
   snapshot.display.showPet = false;
   for (const [language, tooltip] of [
-    ['en', 'Show the desktop pet'], ['zh', '点击显示桌宠'], ['ja', 'クリックしてデスクトップペットを表示する']
+    ['en', 'Show the desktop pet'], ['zh', '点击显示桌宠'], ['zh-TW', '點擊顯示桌寵'], ['ja', 'クリックしてデスクトップペットを表示する']
   ]) {
     snapshot.language = language;
     tick();
@@ -2563,15 +2563,16 @@ test('all 29 actions and interaction pools have English, Chinese and Japanese co
   const actions = read('sidecars/gemini_chan/actions.json');
   const en = read('sidecars/gemini_chan/quotes.json');
   const zh = read('sidecars/gemini_chan/quotes-zh.json');
+  const zhTw = read('sidecars/gemini_chan/quotes-zh-TW.json');
   const ja = read('sidecars/gemini_chan/quotes-ja.json');
   const custom = {
     states: { idle: ['Custom purr'] }, ambient: ['Custom whisper'],
-    languages: { ja: { states: { idle: ['追加の台詞'] } } }
+    languages: { 'zh-TW': { states: { idle: ['追加台詞'] } }, ja: { states: { idle: ['追加の台詞'] } } }
   };
-  const books = mergeLocalizedQuotes(actions.map(action => action.id), en, { zh, ja }, custom);
+  const books = mergeLocalizedQuotes(actions.map(action => action.id), en, { zh, 'zh-TW': zhTw, ja }, custom);
   for (const [language, book] of Object.entries(books)) {
     assert.equal(Object.keys(book.states).length, 29);
-    const script = { en: /[a-z]/i, zh: /\p{Script=Han}/u, ja: /\p{Script=Hiragana}/u }[language];
+    const script = { en: /[a-z]/i, zh: /\p{Script=Han}/u, 'zh-TW': /\p{Script=Han}/u, ja: /\p{Script=Hiragana}/u }[language];
     assert.ok(book.ambient.length >= 8);
     assert.match(book.ambient.join(' '), script);
     for (const action of actions) {
@@ -2595,11 +2596,12 @@ test('all 29 actions and interaction pools have English, Chinese and Japanese co
   }
   assert.ok(books.en.states.idle.includes('Custom purr'));
   assert.ok(books.en.ambient.includes('Custom whisper'));
+  assert.ok(books['zh-TW'].states.idle.includes('追加台詞'));
   assert.ok(books.ja.states.idle.includes('追加の台詞'));
   assert.ok(!books.zh.states.idle.includes('Custom purr'));
-  assert.deepEqual(Object.keys(languages), ['en', 'zh', 'ja']);
+  assert.deepEqual(Object.keys(languages), ['en', 'zh', 'zh-TW', 'ja']);
   assert.deepEqual(Object.keys(languages).map(lang => translate(lang, 'Desktop Pet')),
-    ['Desktop Pet', '桌宠', 'デスクトップペット']);
+    ['Desktop Pet', '桌宠', '桌寵', 'デスクトップペット']);
   assert.equal(normalizeLanguage('EN'), 'en');
 });
 
@@ -3008,7 +3010,7 @@ test('desktop shares the 90s work lease and keeps logical work separate from sil
   assert.equal(playback.resolve(rotated), 'brainstorm');
   assert.equal(rotated.work, 'thinking');
   assert.equal(announce(rotated, now), null);
-  for (const [language, thinkingLine] of [['en', /thinking/], ['zh', /思路/], ['ja', /考え中/]]) {
+  for (const [language, thinkingLine] of [['en', /thinking/], ['zh', /思路/], ['zh-TW', /思路/], ['ja', /考え中/]]) {
     const reaction = createPetPokes().react(rotated.work, now, language);
     assert.equal(reaction.id, 'sweat');
     assert.match(reaction.text, thinkingLine);
@@ -3057,6 +3059,7 @@ test('idle rotation offers right-facing edge peek only near the screen’s left 
 
 test('feeding is a localized one-shot and errors take priority', () => {
   assert.equal(translate('zh', 'Feed Tokens'), '投喂 Token');
+  assert.equal(translate('zh-TW', 'Feed Tokens'), '投餵 Token');
   assert.equal(translate('ja', 'Feed Tokens'), 'トークンをあげる');
   const playback = createActionPlayback({ lockAction: true, pinned: 'coding' }, () => 100);
   const { oneShot } = actions.find(action => action.id === 'eat_tokens');
@@ -3684,6 +3687,7 @@ test('compaction announces only increases within one conversation and uses local
   assert.equal(sample('b', 10, 540_000), undefined);
   assert.equal(sample('a', 2, 113_300), undefined);
   assert.equal(contextRingReadout({ available: true, usedPct: 50, usedTokens: 92_000 }, 'percent', 'zh').secondary, '92k · 上下文');
+  assert.equal(contextRingReadout({ available: true, usedPct: 50, usedTokens: 92_000 }, 'percent', 'zh-TW').secondary, '92k · 上下文');
   assert.equal(contextRingReadout({ available: true, usedPct: 50, usedTokens: 92_000 }, 'percent', 'ja').secondary, '92k · 文脈');
 });
 
@@ -3777,7 +3781,7 @@ test('desktop setup prepares an independent runtime and launches the installed p
 
 test('sidebar renders desktop control and update preferences and wires their actions', async t => {
   assert.deepEqual(Object.keys(languages).map(lang => translate(lang, 'Show Desktop Controls')), [
-    'Show Desktop Controls', '显示桌宠控件', 'デスクトップ操作を表示'
+    'Show Desktop Controls', '显示桌宠控件', '顯示桌寵控制項', 'デスクトップ操作を表示'
   ]);
   const html = readFileSync(join(root, 'sidecars/gemini_chan/index.html'), 'utf8');
   assert.match(html, /id="pref-showSidecarDesktopControls"/);
@@ -4036,7 +4040,7 @@ test('sidebar renders desktop control and update preferences and wires their act
   await flush();
   assert.deepEqual(selections, ['gemini:weekly', 'gemini:5h']);
 
-  await t.test('update banner, actions, and manual status render in three languages', async () => {
+  await t.test('update banner, actions, and manual status render in four languages', async () => {
     assert.match(html, /<section id="update-banner"[^>]+hidden>/);
     assert.match(html, /id="update-release"[^>]+target="_blank"[^>]+rel="noopener noreferrer"/);
     assert.match(html, /<legend data-text="Sidebar">[\s\S]*?id="pref-checkUpdates"[\s\S]*?id="update-now"/);
@@ -4049,11 +4053,11 @@ test('sidebar renders desktop control and update preferences and wires their act
     assert.equal(get('update-command').hidden, false);
     assert.equal(get('update-command').value, update.command);
 
-    const switchLabel = ['Check for updates', '检查新版本', 'アップデート確認'];
-    const manualLabel = ['Check now', '立即检查', '今すぐ確認'];
-    const available = ['New version 1.0.4', '发现新版本 1.0.4', '新バージョン 1.0.4'];
-    const latest = ['You’re up to date.', '已是最新版本。', '最新版です。'];
-    const failure = ['Update check failed.', '检查失败。', 'アップデートを確認できませんでした。'];
+    const switchLabel = ['Check for updates', '检查新版本', '檢查新版本', 'アップデート確認'];
+    const manualLabel = ['Check now', '立即检查', '立即檢查', '今すぐ確認'];
+    const available = ['New version 1.0.4', '发现新版本 1.0.4', '發現新版本 1.0.4', '新バージョン 1.0.4'];
+    const latest = ['You’re up to date.', '已是最新版本。', '已是最新版本。', '最新版です。'];
+    const failure = ['Update check failed.', '检查失败。', '檢查失敗。', 'アップデートを確認できませんでした。'];
     for (const [index, lang] of Object.keys(languages).entries()) {
       get('pref-language').value = lang;
       get('pref-language').dispatch('change');
