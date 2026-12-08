@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, parse } from 'node:path';
+import { dirname, join } from 'node:path';
 import { emptyQuota, parseQuota } from './quota.mjs';
 
 // execFile's own timeout sends one signal. A child can catch it or leave its
@@ -11,12 +11,14 @@ function execFileWithDeadline(command, args, { timeout, ...options }) {
     let expired = false;
     let forceTimer;
     const timeoutError = Object.assign(new Error('Quota command timed out'), { killed: true, code: 'ETIMEDOUT' });
-    const child = execFile(command, args, options, (error, stdout) => {
+    const child = execFile(command, args, options, (error, stdout, stderr) => {
       clearTimeout(timer);
       clearTimeout(forceTimer);
       if (expired) reject(timeoutError);
-      else if (error) reject(error);
-      else resolve({ stdout });
+      else if (error) {
+        if (stderr && !error.stderr) error.stderr = stderr;
+        reject(error);
+      } else resolve({ stdout });
     });
     const timer = setTimeout(() => {
       expired = true;
@@ -44,14 +46,16 @@ const childEnvKeys = new Set([
   'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR'
 ]);
 
-function isAbsolutePath(path) {
-  return typeof path === 'string' && isAbsolute(path) &&
-    (process.platform !== 'win32' || parse(path).root.length > 1);
+function isAbsolutePath(path, platform = process.platform) {
+  if (platform === 'win32') {
+    return typeof path === 'string' && (/^[a-zA-Z]:[\\/]/.test(path) || /^\\\\[^\\]+\\[^\\]+/.test(path));
+  }
+  return typeof path === 'string' && path.startsWith('/');
 }
 
-function absolutePathEntries(path, separator) {
+function absolutePathEntries(path, separator, platform) {
   return (path ?? '').split(separator).map(dir => dir.trim().replace(/^"+|"+$/g, ''))
-    .filter(isAbsolutePath);
+    .filter(path => isAbsolutePath(path, platform));
 }
 
 export function resolveAgyExecutable({
@@ -59,13 +63,13 @@ export function resolveAgyExecutable({
 } = {}) {
   const windows = platform === 'win32';
   const name = windows ? 'agy.exe' : 'agy';
-  const pathDirs = absolutePathEntries(env.PATH ?? (windows ? env.Path : undefined), windows ? ';' : ':');
+  const pathDirs = absolutePathEntries(env.PATH ?? (windows ? env.Path : undefined), windows ? ';' : ':', platform);
   const defaults = windows
     ? [
-      isAbsolutePath(env.LOCALAPPDATA) && join(env.LOCALAPPDATA, 'agy', 'bin'),
-      isAbsolutePath(home) && join(home, 'AppData', 'Local', 'agy', 'bin')
+      isAbsolutePath(env.LOCALAPPDATA, platform) && join(env.LOCALAPPDATA, 'agy', 'bin'),
+      isAbsolutePath(home, platform) && join(home, 'AppData', 'Local', 'agy', 'bin')
     ].filter(Boolean)
-    : isAbsolutePath(home) ? [join(home, '.local', 'bin')] : [];
+    : isAbsolutePath(home, platform) ? [join(home, '.local', 'bin')] : [];
   const fallbacks = platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin']
     : platform === 'linux' ? ['/usr/local/bin'] : [];
   for (const directory of new Set([...defaults, ...pathDirs, ...fallbacks])) {
@@ -83,14 +87,14 @@ export async function fetchAgyQuota({
   executable, runFile = execFileWithDeadline, timeoutMs, env = process.env, home = homedir(), platform = process.platform
 } = {}) {
   const command = executable ?? resolveAgyExecutable({ env, home, platform });
-  if (!isAbsolutePath(command)) return emptyQuota;
+  if (!isAbsolutePath(command, platform)) return emptyQuota;
   const windows = platform === 'win32';
   const separator = windows ? ';' : ':';
   const childEnv = Object.fromEntries(Object.entries(env).filter(([key]) =>
     childEnvKeys.has(windows ? key.toUpperCase() : key)));
-  const pathDirs = absolutePathEntries(env.PATH ?? (windows ? env.Path : undefined), separator);
+  const pathDirs = absolutePathEntries(env.PATH ?? (windows ? env.Path : undefined), separator, platform);
   const commandDir = dirname(command);
-  if (isAbsolutePath(commandDir) && !pathDirs.includes(commandDir)) pathDirs.push(commandDir);
+  if (isAbsolutePath(commandDir, platform) && !pathDirs.includes(commandDir)) pathDirs.push(commandDir);
   childEnv.PATH = pathDirs.join(separator);
   try {
     const { stdout } = await runFile(command, ['usage', '--json'], {

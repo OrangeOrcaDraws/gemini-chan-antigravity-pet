@@ -1524,7 +1524,7 @@ test('desktop toggle probes PID liveness, launches once and requests a clean qui
     if (!running) throw Object.assign(new Error('dead'), { code: 'ESRCH' });
   };
   const controller = createDesktopController(join(runtime, 'missing'), {
-    ...paths, platform: 'win32', signal,
+    ...paths, runtimeDir: join(runtime, 'desktop-runtime'), platform: 'win32', signal,
     async wait() {
       assert.deepEqual(readJson(paths.quitPath), instance);
       clearDesktopRecord(paths.pidPath, instance);
@@ -1589,6 +1589,27 @@ test('desktop toggle probes PID liveness, launches once and requests a clean qui
   ]);
   assert.deepEqual(transitions.map(result => result.running), [true, true, false, true]);
   assert.equal(launches, 3);
+
+  // A failed spawn is surfaced through onError instead of being swallowed.
+  rmSync(paths.pidPath, { force: true });
+  running = false;
+  const launchFailure = Object.assign(new Error('spawn EACCES'), { code: 'EACCES' });
+  const reported = [];
+  const failing = createDesktopController(join(runtime, 'missing'), {
+    ...paths, runtimeDir: join(runtime, 'desktop-runtime'), platform: 'win32', signal,
+    onError: (message, error) => reported.push([message, error]),
+    wait: async () => {},
+    launch() {
+      const child = new EventEmitter();
+      child.unref = () => {};
+      queueMicrotask(() => child.emit('error', launchFailure));
+      return child;
+    }
+  });
+  const failed = await failing.toggle();
+  assert.equal(failed.running, false);
+  assert.match(failed.hint, /Could not start the desktop pet/);
+  assert.deepEqual(reported, [['Could not start desktop pet', launchFailure]]);
 });
 
 test('desktop menu and registration use the same global visibility shortcut', () => {
@@ -1933,7 +1954,9 @@ fi
 exit 2
 `, { mode: 0o755 });
 
-  assert.equal(resolveAgyExecutable({ env: { PATH: binDir }, home: runtime, platform: 'linux' }), fakeAgy);
+  if (process.platform !== 'win32') {
+    assert.equal(resolveAgyExecutable({ env: { PATH: binDir }, home: runtime, platform: 'linux' }), fakeAgy);
+  }
   assert.equal(resolveAgyExecutable({
     env: { PATH: `"${join(runtime, 'missing')}";"${winInstallDir}"` },
     home: runtime,
@@ -1945,12 +1968,34 @@ exit 2
     platform: 'win32'
   }), fakeWinAgy);
 
-  const parsed = await fetchAgyQuota({ env: { PATH: binDir }, home: runtime, platform: 'linux' });
-  assert.equal(parsed.available, true);
-  assert.deepEqual(quotaPool(parsed, 'gemini:5h'), { name: 'Gemini · 5h', fraction: 0.75, resetTime: late });
+  // Parsing and the legacy fallback do not depend on a POSIX shell.
+  const payload = JSON.stringify(expectedPayload);
+  const direct = await fetchAgyQuota({
+    executable: fakeWinAgy,
+    runFile: async (_file, args) => {
+      assert.deepEqual(args, ['usage', '--json']);
+      return { stdout: payload };
+    }
+  });
+  assert.equal(direct.available, true);
+  assert.deepEqual(quotaPool(direct, 'gemini:5h'), { name: 'Gemini · 5h', fraction: 0.75, resetTime: late });
+  const crossFallback = await fetchAgyQuota({
+    executable: fakeWinAgy,
+    runFile: async (_file, args) => {
+      if (args[0] === '-p') return { stdout: payload };
+      throw Object.assign(new Error('unexpected argument "usage".'), { code: 2 });
+    }
+  });
+  assert.equal(crossFallback.available, true);
+  assert.deepEqual(quotaPool(crossFallback, 'gemini:5h'), { name: 'Gemini · 5h', fraction: 0.75, resetTime: late });
 
-  // Older agy versions reject `usage` with exit code 2; fallback invokes `-p /usage --output-format json`.
-  writeFileSync(fakeAgy, `#!/bin/sh
+  if (process.platform !== 'win32') {
+    const parsed = await fetchAgyQuota({ env: { PATH: binDir }, home: runtime, platform: 'linux' });
+    assert.equal(parsed.available, true);
+    assert.deepEqual(quotaPool(parsed, 'gemini:5h'), { name: 'Gemini · 5h', fraction: 0.75, resetTime: late });
+
+    // Older agy versions reject `usage` with exit code 2; fallback invokes `-p /usage --output-format json`.
+    writeFileSync(fakeAgy, `#!/bin/sh
 if [ "$1" = "-p" ] && [ "$2" = "/usage" ] && [ "$3" = "--output-format" ] && [ "$4" = "json" ]; then
   printf '%s\\n' '${JSON.stringify(expectedPayload)}'
   exit 0
@@ -1958,15 +2003,16 @@ fi
 echo 'Error: unexpected argument "usage".' >&2
 exit 2
 `, { mode: 0o755 });
-  const fallbackParsed = await fetchAgyQuota({ executable: fakeAgy });
-  assert.equal(fallbackParsed.available, true);
-  assert.deepEqual(quotaPool(fallbackParsed, 'gemini:5h'), { name: 'Gemini · 5h', fraction: 0.75, resetTime: late });
+    const fallbackParsed = await fetchAgyQuota({ executable: fakeAgy });
+    assert.equal(fallbackParsed.available, true);
+    assert.deepEqual(quotaPool(fallbackParsed, 'gemini:5h'), { name: 'Gemini · 5h', fraction: 0.75, resetTime: late });
 
-  writeFileSync(fakeAgy, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  assert.deepEqual(await fetchAgyQuota({ executable: fakeAgy }), emptyQuota);
+    writeFileSync(fakeAgy, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    assert.deepEqual(await fetchAgyQuota({ executable: fakeAgy }), emptyQuota);
 
-  writeFileSync(fakeAgy, '#!/bin/sh\nsleep 2\n', { mode: 0o755 });
-  assert.deepEqual(await fetchAgyQuota({ executable: fakeAgy, timeoutMs: 80 }), emptyQuota);
+    writeFileSync(fakeAgy, '#!/bin/sh\nsleep 2\n', { mode: 0o755 });
+    assert.deepEqual(await fetchAgyQuota({ executable: fakeAgy, timeoutMs: 80 }), emptyQuota);
+  }
 });
 
 test('agy prefers the official install, rejects relative candidates, and receives only allowed environment variables', async t => {
@@ -2294,6 +2340,43 @@ test('Context reads SQLite model and actual window, then falls back through a tr
   } finally {
     db.close();
   }
+});
+
+test('Context incrementally parses appended transcripts, counts plugin skills, and maps Gemini 4 Neon', t => {
+  const { runtime } = bridge(t);
+  const appData = join(runtime, 'host');
+  const logs = join(appData, 'brain', 'growing', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  const config = join(runtime, '.gemini', 'config');
+  for (const skill of ['alpha', 'beta']) {
+    const directory = join(config, 'plugins', 'demo', 'skills', skill);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'SKILL.md'), '# ' + skill);
+  }
+  const builtin = join(appData, 'builtin', 'skills', 'gamma');
+  mkdirSync(builtin, { recursive: true });
+  writeFileSync(join(builtin, 'SKILL.md'), '# Gamma');
+  writeFileSync(join(appData, 'antigravity_state.pbtxt'), 'last_selected_agent_model: MODEL_PLACEHOLDER_M537');
+  const transcript = join(logs, 'transcript_full.jsonl');
+  const line = step => JSON.stringify(step) + '\n';
+  writeFileSync(transcript, line({ type: 'USER_INPUT', step_index: 0, content: 'Hello' }));
+
+  const engine = createContextEngine({ home: runtime, pollMs: 0 });
+  const target = engine.select('growing', appData);
+  const first = engine.read(target);
+  assert.equal(first.model, 'gemini-4-neon-high');
+  assert.equal(first.modelLabel, 'Gemini 4 Neon High');
+  assert.equal(first.skillsCount, 3);
+
+  // The second pass reuses the parsed prefix and only reads the appended tail.
+  writeFileSync(transcript, line({ type: 'USER_INPUT', step_index: 1, content: 'Appended after the first read' }),
+    { flag: 'a' });
+  const second = engine.read(target);
+  assert.ok(second.usedTokens > first.usedTokens);
+  assert.notEqual(second.etag, first.etag);
+  assert.equal(second.skillsCount, 3);
+  assert.equal(second.model, first.model);
+  assert.equal(second.usedTokens, parseContext(readFileSync(transcript, 'utf8')).usedTokens);
 });
 
 test('sidebar publishes an atomic Context summary and desktop uses it only while fresh and in scope', t => {
@@ -4812,6 +4895,16 @@ test('Windows overlay menus take focus and release it when the native popup dism
   popupOverlayMenu(menu, window, () => calls.push('closed'), 'darwin');
   dismiss();
   assert.deepEqual(calls.slice(-2), ['closed', 'closed']);
+
+  const trayCalls = [];
+  const trayMenu = { once(event, callback) { assert.equal(event, 'menu-will-close'); dismiss = callback; } };
+  const tray = { popUpContextMenu(menuArg, position) { trayCalls.push([menuArg, position]); } };
+  const cursor = { x: 10, y: 20 };
+  popupOverlayMenu(trayMenu, window, () => calls.push('closed'), 'win32', {
+    tray, position: cursor, skipTaskbar: true
+  });
+  assert.deepEqual(trayCalls, [[trayMenu, cursor]]);
+  assert.deepEqual(calls.slice(-1), ['closed']);
 });
 
 test('quota fallback does not run on generic CLI failures or malformed output', async () => {

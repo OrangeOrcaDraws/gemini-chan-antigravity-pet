@@ -18,8 +18,28 @@ export function createLogger(path) {
       const opened = fstatSync(fd);
       const current = lstatSync(path);
       if (!opened.isFile() || !current.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) return;
-      if (opened.size + line.length > maxBytes) ftruncateSync(fd, 0);
-      writeFileSync(fd, line);
+      if (opened.size + line.length > maxBytes) {
+        if (process.platform === 'win32') {
+          // A truncate on Windows leaves the append handle pointing at the old
+          // end of file, so reopen it and re-verify the target before writing.
+          closeSync(fd);
+          fd = undefined;
+          const next = lstatSync(path, { throwIfNoEntry: false });
+          if (!next?.isFile()) return;
+          fd = openSync(path, constants.O_CREAT | constants.O_WRONLY | constants.O_TRUNC |
+            (constants.O_NOFOLLOW ?? 0), 0o600);
+          const replaced = fstatSync(fd);
+          const verified = lstatSync(path);
+          if (!replaced.isFile() || !verified.isFile() ||
+              replaced.dev !== verified.dev || replaced.ino !== verified.ino) return;
+          writeFileSync(fd, line);
+        } else {
+          ftruncateSync(fd, 0);
+          writeFileSync(fd, line);
+        }
+      } else {
+        writeFileSync(fd, line);
+      }
     } catch (error) {
       console.error('Could not write desktop log:', error.message);
     } finally {

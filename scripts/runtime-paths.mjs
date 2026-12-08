@@ -224,7 +224,7 @@ export function withFileLock(path, write) {
       if (error.code !== 'EEXIST' && !isWindowsLockContention(error)) throw error;
       const waited = Date.now() - start;
       if (waited > 50) reclaimLock(lock);
-      if (waited > 150) return false;
+      if (waited > 400) return false;
       Atomics.wait(lockWait, 0, 0, 5);
     }
   }
@@ -455,7 +455,16 @@ export function writeAtomic(path, value) {
   try {
     try { writeFileSync(fd, value); }
     finally { closeSync(fd); }
-    renameSync(temporary, path);
+    // Windows can briefly lock the destination while another process reads it.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temporary, path);
+        break;
+      } catch (error) {
+        if (!isWindowsLockContention(error) || attempt >= 8) throw error;
+        Atomics.wait(lockWait, 0, 0, 5 * (attempt + 1));
+      }
+    }
   } finally {
     // A successful rename already removed the temporary filename.
     try { unlinkSync(temporary); } catch {}

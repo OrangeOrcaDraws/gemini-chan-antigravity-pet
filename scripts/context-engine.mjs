@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readdirSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -64,6 +64,17 @@ function parseSteps(text) {
     } catch { /* The last line can be incomplete while the host is writing. */ }
   }
   return steps;
+}
+
+function parseBufferSegments(buf) {
+  const idx = buf.lastIndexOf(0x0a);
+  const committedBuf = idx >= 0 ? buf.subarray(0, idx + 1) : Buffer.alloc(0);
+  const committed = committedBuf.length ? parseSteps(committedBuf.toString('utf8')) : [];
+  const tailBuf = idx >= 0 ? buf.subarray(idx + 1) : buf;
+  const tail = tailBuf.length ? parseSteps(tailBuf.toString('utf8')) : [];
+  const offset = committedBuf.length;
+  const sample = offset > 0 ? Buffer.from(buf.subarray(Math.max(0, offset - 64), offset)) : Buffer.alloc(0);
+  return { committed, tail, offset, sample };
 }
 
 function fingerprint(info) {
@@ -188,6 +199,7 @@ const modelIds = {
   1526: 'gemini-4-hydrogen-medium',
   1527: 'gemini-4-hydrogen-low',
   1528: 'gemini-4-hydrogen-xhigh',
+  1537: 'gemini-4-neon-high',
   1667: 'gemini-pro-orchestrator',
   1669: 'gemini-flash-worker-agy',
   1681: 'gemini-pro-orchestrator-argon',
@@ -282,6 +294,12 @@ function customizationCounts(appData, home) {
   for (const root of [join(config, 'skills'), join(appData, 'builtin', 'skills')]) {
     for (const entry of entries(root)) {
       if (stat(join(root, entry.name, 'SKILL.md'))?.isFile()) skills.add(entry.name);
+    }
+  }
+  for (const plugin of entries(join(config, 'plugins'))) {
+    const pluginSkills = join(config, 'plugins', plugin.name, 'skills');
+    for (const entry of entries(pluginSkills)) {
+      if (stat(join(pluginSkills, entry.name, 'SKILL.md'))?.isFile()) skills.add(entry.name);
     }
   }
   let configured = {};
@@ -463,6 +481,8 @@ export function createContextEngine({ directory, home = homedir(), clock = Date.
   const fileCache = new Map();
   const modelCache = new Map();
   const summaries = new Map();
+  const countsCache = new Map();
+  const countsTtlMs = pollMs > 0 ? 10_000 : 0;
   let latestScan;
   let lastRead;
 
@@ -473,13 +493,59 @@ export function createContextEngine({ directory, home = homedir(), clock = Date.
     return value;
   }
 
+  function cachedCounts(appData, home) {
+    const key = `${appData}\0${home}`;
+    const now = clock();
+    const cached = countsCache.get(key);
+    if (cached && now >= cached.at && now - cached.at < countsTtlMs) return cached.value;
+    const value = customizationCounts(appData, home);
+    countsCache.set(key, { at: now, value });
+    return value;
+  }
+
   function readSteps(file) {
     if (!file) return [];
     const key = fingerprint(file.info);
     const cached = fileCache.get(file.path);
     if (cached?.key === key) return cached.steps;
-    const steps = parseSteps(readFileSync(file.path, 'utf8'));
-    return remember(fileCache, file.path, { key, steps }).steps;
+    if (cached && cached.ino === file.info.ino && cached.offset > 0 && file.info.size >= cached.offset) {
+      try {
+        const fd = openSync(file.path, 'r');
+        try {
+          const checkStart = cached.offset - cached.sample.length;
+          const length = Math.max(0, file.info.size - checkStart);
+          const buffer = Buffer.allocUnsafe(length);
+          let read = 0;
+          while (read < length) {
+            const bytes = readSync(fd, buffer, read, length - read, checkStart + read);
+            if (bytes <= 0) break;
+            read += bytes;
+          }
+          const chunk = buffer.subarray(0, read);
+          if (chunk.subarray(0, cached.sample.length).equals(cached.sample)) {
+            const seg = parseBufferSegments(chunk.subarray(cached.sample.length));
+            const nextCommitted = seg.committed.length ? [...cached.committed, ...seg.committed] : cached.committed;
+            const nextOffset = cached.offset + seg.offset;
+            const committedPrefix = chunk.subarray(0, cached.sample.length + seg.offset);
+            const sample = Buffer.from(committedPrefix.subarray(Math.max(0, committedPrefix.length - 64)));
+            const steps = seg.tail.length ? [...nextCommitted, ...seg.tail] : nextCommitted;
+            return remember(fileCache, file.path, {
+              key, ino: file.info.ino, size: file.info.size, offset: nextOffset, sample, committed: nextCommitted, steps
+            }).steps;
+          }
+        } finally {
+          closeSync(fd);
+        }
+      } catch {
+        // Fall back to a full read when the cached region no longer matches.
+      }
+    }
+    const buffer = readFileSync(file.path);
+    const seg = parseBufferSegments(buffer);
+    const steps = seg.tail.length ? [...seg.committed, ...seg.tail] : seg.committed;
+    return remember(fileCache, file.path, {
+      key, ino: file.info.ino, size: file.info.size, offset: seg.offset, sample: seg.sample, committed: seg.committed, steps
+    }).steps;
   }
 
   function select(id, appDataDir, activity) {
@@ -543,7 +609,7 @@ export function createContextEngine({ directory, home = homedir(), clock = Date.
       let result = summaries.get(scope)?.key === key ? summaries.get(scope) : null;
       if (!result) {
         const steps = mergeSteps(readSteps(full), readSteps(compact), compact?.info.mtimeMs < full?.info.mtimeMs);
-        const counts = appDataDir && id ? customizationCounts(appDataDir, home) : {};
+        const counts = appDataDir && id ? cachedCounts(appDataDir, home) : {};
         const summary = summarize(steps, {
           id, known: id !== undefined, ...metadata, counts, updatedAt: Math.max(full?.info.mtimeMs ?? 0, compact?.info.mtimeMs ?? 0,
             dbStat?.mtimeMs ?? 0, walStat?.mtimeMs ?? 0, stateStat?.mtimeMs ?? 0)

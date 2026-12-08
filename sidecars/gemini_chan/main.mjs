@@ -3,6 +3,7 @@ import { readFileSync, watchFile } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDesktopController } from '../../scripts/desktop-pet.mjs';
+import { createLogger } from '../../desktop/logger.mjs';
 import { createPoseScheduler, isWorkRecovering, leasedWork } from '../../scripts/pose-scheduler.mjs';
 import { bubbleDurationMs, minDisplayMs } from '../../desktop/quote-throttle.mjs';
 import { SidecarApp, Response } from 'sidecar_sdk';
@@ -53,7 +54,9 @@ const idleState = createIdleCycle(actions.map(action => withVideo(videoDirectory
 let schedulePose = createPoseScheduler();
 const hookOneShots = createHookOneShots();
 const oneShotIds = new Set(actions.filter(action => action.oneShot).map(action => action.id));
-const desktopPet = createDesktopController(fileURLToPath(new URL('../../desktop/', import.meta.url)), { hostPid: process.ppid });
+const desktopLog = createLogger(join(dirname(desktopRuntimeDir), 'desktop.log'));
+const desktopPet = createDesktopController(fileURLToPath(new URL('../../desktop/', import.meta.url)),
+  { hostPid: process.ppid, onError: desktopLog });
 let desktopTransition = 0;
 let desktopHint = '';
 let desktopTarget;

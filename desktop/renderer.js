@@ -17,6 +17,7 @@ const video = createVideoSlots([...frames.querySelectorAll('video')], {
   showFallback(action, token) {
     loadFrames(action, token);
     frameFallback.hidden = false;
+    ensureTick();
     queueMicrotask(measureHitRegions);
   },
   hideFallback() {
@@ -102,6 +103,7 @@ let stretch = 0;
 let stretchVelocity = 0;
 let tilt = 0;
 let tiltVelocity = 0;
+let lastTransform = '';
 let lastRegions;
 
 const clamp = (value, limit) => Math.max(-limit, Math.min(limit, value));
@@ -202,10 +204,27 @@ function loadFrames(action, token) {
 
 function kick(impulse) {
   if (!motion.matches && !document.hidden) stretchVelocity = clamp(stretchVelocity + impulse, 3);
+  ensureTick();
+}
+
+// Idle windows do not need a repaint loop. Only sprite playback, the toy, a
+// drag, and the spring simulation below actually change pixels each frame.
+function needsAnimation() {
+  return Boolean(state?.showPet && !document.hidden && !motion.matches && (drawFrame || state.toy || press ||
+    landing || Math.abs(lift) > 0.01 || Math.abs(fallVelocity) > 0.01 ||
+    Math.abs(stretch) > 0.0005 || Math.abs(stretchVelocity) > 0.0005 ||
+    Math.abs(tilt) > 0.0005 || Math.abs(tiltVelocity) > 0.0005));
+}
+
+function ensureTick() {
+  if (animation === undefined && needsAnimation()) {
+    lastTick = undefined;
+    animation = requestAnimationFrame(tick);
+  }
 }
 
 function tick(now) {
-  animation = requestAnimationFrame(tick);
+  animation = undefined;
   if (drawFrame) {
     frameElapsed += now - (frameStart ?? now);
     frameStart = now;
@@ -259,18 +278,29 @@ function tick(now) {
   }
   const scaleY = 1 + (video.hasVideo ? 0 : 0.013 * Math.sin(breathPhase)) + stretch;
   const degrees = clamp(tilt, 10);
-  frames.style.transform = `translateY(${-lift}px) rotate(${degrees}deg) scale(${1 / scaleY}, ${scaleY})`;
+  const transform = `translateY(${-lift}px) rotate(${degrees}deg) scale(${1 / scaleY}, ${scaleY})`;
+  if (transform !== lastTransform) {
+    lastTransform = transform;
+    frames.style.transform = transform;
+  }
+  if (needsAnimation()) {
+    animation = requestAnimationFrame(tick);
+  } else {
+    lastTick = undefined;
+  }
 }
 
 function syncAnimation() {
   cancelAnimationFrame(animation);
+  animation = undefined;
   video.sync(Boolean(state?.showPet && !document.hidden), !motion.matches);
   lastTick = frameStart = undefined;
   if (state?.showPet && !document.hidden && !motion.matches) {
-    animation = requestAnimationFrame(tick);
+    ensureTick();
   } else {
     stretch = stretchVelocity = tilt = tiltVelocity = breathPhase = lift = fallVelocity = 0;
     landing = false;
+    lastTransform = '';
     frames.style.removeProperty('transform');
     if (motion.matches && drawFrame && !frameOneShot) {
       frameElapsed = 0;
@@ -504,6 +534,7 @@ function render(next) {
   if (previous && next.showCompactionOnPet && next.compaction && (next.compaction.id !== previous.compaction?.id ||
       next.compaction.count !== previous.compaction?.count)) showCompaction(next.compaction);
   measureHitRegions();
+  ensureTick();
 }
 
 // Chromium pointer screen coordinates are already global DIPs, irrespective
@@ -518,6 +549,7 @@ function bindDrag(element, kind) {
       startX: event.screenX, startY: event.screenY,
       lastMove: event.timeStamp, tilt: 0 };
     api.startDrag(screenPoint(event));
+    ensureTick();
   });
 }
 
@@ -556,6 +588,7 @@ document.addEventListener('pointerup', async event => {
     lift = 31;
     landing = true;
   } else if (!moved && short) api.headpat();
+  ensureTick();
 }, true);
 
 for (const event of ['pointercancel', 'lostpointercapture']) {
@@ -564,6 +597,7 @@ for (const event of ['pointercancel', 'lostpointercapture']) {
     landing = lift > 0;
     press = null;
     api.cancelDrag();
+    ensureTick();
   }, true);
 }
 

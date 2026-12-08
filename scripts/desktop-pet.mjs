@@ -96,7 +96,8 @@ function desktopEnvironment(hostPid, platform) {
 
 export function createDesktopController(sibling, {
   launcherPath = desktopLauncherPath, pidPath = desktopPidPath, quitPath = desktopQuitPath,
-  runtimeDir = desktopRuntimeDir, hostPid, signal = process.kill, launch = spawn, wait = delay, platform = process.platform
+  runtimeDir = desktopRuntimeDir, hostPid, signal = process.kill, launch = spawn, wait = delay, platform = process.platform,
+  onError
 } = {}) {
   const live = () => liveDesktopInstance(pidPath, signal);
   let queue = Promise.resolve();
@@ -156,12 +157,13 @@ export function createDesktopController(sibling, {
     if (!installed) return status();
     let child;
     let exited = false;
+    let launchError;
     try {
       const env = desktopEnvironment(hostPid, platform);
       child = launch(installed.executable, electronArgs(platform), {
         cwd: installed.directory, env, detached: true, stdio: 'ignore', windowsHide: true
       });
-      child.once('error', () => { exited = true; });
+      child.once('error', error => { exited = true; launchError = error; });
       child.once('exit', () => { exited = true; });
       child.unref();
       for (let attempt = 0; !exited && attempt < 50; attempt++) {
@@ -169,10 +171,12 @@ export function createDesktopController(sibling, {
         if (started && !sameDesktopInstance(readJson(quitPath), started)) return { available: true, running: true };
         await wait(100);
       }
-    } catch {
+    } catch (error) {
       // Report launch failures in the sidebar without crashing the sidecar.
+      launchError = error;
     }
     const current = status();
+    if (!current.running && launchError) onError?.('Could not start desktop pet', launchError);
     return current.running ? current : { ...current, hint: 'Could not start the desktop pet. Try again.' };
   }
 

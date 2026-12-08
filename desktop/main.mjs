@@ -94,6 +94,7 @@ async function start() {
   let petAnchor;
   let placementPending = false;
   let overlayHidden = false;
+  let lastHiddenUpdate = 0;
   let ringsRevealed = false;
   let nearEdge = false;
   let drag;
@@ -109,6 +110,8 @@ async function start() {
   let trayMenuKey;
   let updateTimer;
   let dockHideTimer;
+  let inputTimer;
+  let inputInterval;
   let heartbeatTimer;
   let quitTimer;
   let desktopPublished = false;
@@ -291,6 +294,20 @@ async function start() {
     if (feather) pushCursor(cursor ?? screen.getCursorScreenPoint());
   }
 
+  // Native input shapes already track the cursor on Linux. Poll the cursor at
+  // frame rate only when a visible overlay needs it and otherwise idle slowly.
+  function syncInputTimer() {
+    if (!windowsReady || exiting) return;
+    const feather = current?.toy === 'feather';
+    const polling = feather || [...overlays.values()].some(({ window, input }) =>
+      !window.isDestroyed() && window.isVisible() && !input.nativeShapeActive);
+    const interval = polling ? 15 : 250;
+    if (interval === inputInterval) return;
+    clearInterval(inputTimer);
+    inputInterval = interval;
+    inputTimer = setInterval(pollInput, interval);
+  }
+
   function placeOverlay(overlay, bounds, scale, display) {
     const { window, page, input } = overlay;
     window.setBounds(bounds);
@@ -368,6 +385,7 @@ async function start() {
         window.hide();
       }
     }
+    syncInputTimer();
   }
 
   function syncConfig(force) {
@@ -425,6 +443,11 @@ async function start() {
 
   function update({ interactive = false, forceConfig = false } = {}) {
     if (exiting || window.isDestroyed()) return;
+    const at = Date.now();
+    // While every overlay is hidden, reconcile state only a few times a minute.
+    // Interactive and configuration changes still apply immediately.
+    if (overlayHidden && !interactive && !forceConfig && at - lastHiddenUpdate < 2000) return;
+    lastHiddenUpdate = at;
     syncConfig(forceConfig);
     if (!desktopMask(presentation)) {
       app.quit();
@@ -532,7 +555,10 @@ async function start() {
     if (!current || Object.keys(next).some(key => current[key] !== next[key])) {
       current = next;
       for (const overlay of overlays.values()) {
-        if (!overlay.loading && !overlay.page.isCrashed()) overlay.page.send('pet:update', stateFor(overlay.kind));
+        if (!overlay.loading && !overlay.page.isCrashed() &&
+            (overlay.window.isVisible() || !overlayHidden)) {
+          overlay.page.send('pet:update', stateFor(overlay.kind));
+        }
       }
     }
     const completion = completionCue(snapshot.state, snapshot.state === 'reset_hype'
@@ -560,6 +586,7 @@ async function start() {
         trayMenuKey = key;
       }
     }
+    syncInputTimer();
     return { ...snapshot, work, toyState };
   }
 
@@ -611,6 +638,7 @@ async function start() {
 
   function toggleVisibility() {
     overlayHidden = !overlayHidden;
+    lastHiddenUpdate = 0;
     if (!overlayHidden && !drag) place();
     syncVisibility();
     update();
@@ -854,7 +882,11 @@ async function start() {
   listen('pet:menu', ({ window, kind }) => {
     if (window.isDestroyed() || contextMenu) return;
     contextMenu = buildMenu(kind);
-    try { popupOverlayMenu(contextMenu, window, () => { contextMenu = undefined; }); }
+    try {
+      popupOverlayMenu(contextMenu, window, () => { contextMenu = undefined; }, process.platform, {
+        tray, position: screen.getCursorScreenPoint(), skipTaskbar: !presentation.showDockIcon
+      });
+    }
     catch (error) { log('Could not open desktop menu', error); }
   }, null);
   listen('pet:hit-regions', ({ input }, regions) => {
@@ -888,7 +920,6 @@ async function start() {
   };
   app.on('activate', restore);
   app.on('second-instance', restore);
-  const inputTimer = setInterval(pollInput, 15);
   const stopWatchdog = watchDesktopParent(process.env.GEMINI_CHAN_HOST_PID, () => app.quit());
   app.on('before-quit', () => {
     exiting = true;
