@@ -24,6 +24,9 @@ export const desktopLauncherPath = join(runtime, 'desktop-launcher.json');
 export const desktopPidPath = join(runtime, 'desktop-pet.pid');
 export const desktopQuitPath = join(runtime, 'desktop-pet-quit.json');
 export const desktopRuntimeDir = join(runtime, 'desktop-runtime');
+export const pendingApprovalsPath = join(runtime, 'pending-approvals.json');
+export const approvalDecisionsDir = join(runtime, 'approval-decisions');
+export const agentApiPathFile = join(runtime, 'agentapi-path');
 
 export function readJson(path) {
   try {
@@ -60,6 +63,21 @@ export function readHookState(path = hookStatePath, activePath, now = Date.now()
   return sessions.get(latest ?? '') ?? sessions.values().next().value ?? null;
 }
 
+export function readHookSessions(path = hookStatePath, now = Date.now()) {
+  const stored = readJson(path);
+  return activeSessions(stored, now)
+    .map(([id, state]) => ({ ...state, conversationId: id || state.conversationId || null }))
+    .sort((a, b) => {
+      const aWait = a.waitingApproval?.expiresAt > now ? 1 : 0;
+      const bWait = b.waitingApproval?.expiresAt > now ? 1 : 0;
+      if (aWait !== bWait) return bWait - aWait;
+      const aRun = leasedWork(a, now) ? 1 : 0;
+      const bRun = leasedWork(b, now) ? 1 : 0;
+      if (aRun !== bRun) return bRun - aRun;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+}
+
 export function updateHookState(conversationId, update, now = Date.now()) {
   return withFileLock(hookStatePath, () => {
     const stored = readJson(hookStatePath);
@@ -86,10 +104,12 @@ export function isDesktopSide(side) {
 
 export const displayKeys = ['showPet', 'showQuotaRing', 'showContextRing'];
 export const desktopScales = [0.6, 0.8, 1, 1.2, 1.4];
+const displayModes = ['always', 'click', 'hidden'];
+const isDisplayMode = value => displayModes.includes(value);
 const allDesktopItems = (1 << displayKeys.length) - 1;
 const booleanDefaults = {
   showPet: true, showQuotaRing: true, showContextRing: true,
-  sfxEnabled: false, showBubble: true, quietBubbles: true, alwaysOnTop: true,
+  sfxEnabled: false, showBubble: true, quietBubbles: true, alwaysOnTop: true, quickApproveEnabled: false,
   showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: true, checkUpdates: true, autoMode: true
 };
 const pinnableActions = new Set(JSON.parse(readFileSync(new URL('../sidecars/gemini_chan/actions.json', import.meta.url), 'utf8'))
@@ -101,7 +121,8 @@ const validators = {
   scale: value => desktopScales.includes(value),
   quotaSelection: isQuotaSelection,
   pinned: value => value === null || pinnableActions.has(value),
-  contextRingMode: value => value === 'percent' || value === 'tokens'
+  contextRingMode: value => value === 'percent' || value === 'tokens',
+  hubPillDisplay: isDisplayMode
 };
 const lockWait = new Int32Array(new SharedArrayBuffer(4));
 
@@ -116,6 +137,7 @@ function normalizeConfig(data) {
   const savedMask = data?.lastActiveDesktopMask;
   return {
     ...visibility,
+    hubPillDisplay: isDisplayMode(data?.hubPillDisplay) ? data.hubPillDisplay : 'click',
     pinned: pinnableActions.has(data?.pinned) ? data.pinned : null,
     lastActiveDesktopMask: mask || (Number.isInteger(savedMask) && savedMask > 0 && savedMask <= allDesktopItems
       ? savedMask : allDesktopItems),
@@ -360,6 +382,62 @@ export function readContextSnapshot(path = contextSnapshotPath, now = Date.now()
 
 export function writeContextSnapshot({ context, appDataDir, activity }, path = contextSnapshotPath, now = Date.now()) {
   writeJson(path, { context, appDataDir, activity, updatedAt: now });
+}
+
+export function isApprovalId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9._-]{1,128}$/.test(id);
+}
+
+function isLiveHookPid(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== 'ESRCH';
+  }
+}
+
+function filterPendingApprovals(entries, now) {
+  return (Array.isArray(entries) ? entries : [])
+    .filter(item => item && isApprovalId(item.id) && Number.isFinite(item.expiresAt) && item.expiresAt > now && isLiveHookPid(item.hookPid))
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+}
+
+export function readPendingApprovals(path = pendingApprovalsPath, now = Date.now()) {
+  const stored = readJson(path);
+  return filterPendingApprovals(stored?.items ?? stored, now);
+}
+
+export function upsertPendingApproval(entry, path = pendingApprovalsPath, now = Date.now()) {
+  if (!entry || !isApprovalId(entry.id) || !Number.isFinite(entry.expiresAt) || entry.expiresAt <= now) return false;
+  return withFileLock(path, () => {
+    const existing = readPendingApprovals(path, now).filter(item => item.id !== entry.id);
+    existing.push({ ...entry, createdAt: entry.createdAt ?? now });
+    writeJson(path, { items: filterPendingApprovals(existing, now), updatedAt: now });
+    return true;
+  });
+}
+
+export function removePendingApproval(id, path = pendingApprovalsPath, now = Date.now()) {
+  if (!isApprovalId(id)) return false;
+  return withFileLock(path, () => {
+    const existing = readPendingApprovals(path, now).filter(item => item.id !== id);
+    writeJson(path, { items: existing, updatedAt: now });
+    return true;
+  });
+}
+
+export function writeApprovalDecision(id, decision, reason, dir = approvalDecisionsDir, pendingPath = pendingApprovalsPath) {
+  if (!isApprovalId(id) || !['approve', 'ask', 'deny'].includes(decision)) return false;
+  writeJson(join(dir, id + '.json'), {
+    id,
+    decision,
+    ...(typeof reason === 'string' && reason.trim() ? { reason: reason.trim().slice(0, 240) } : {}),
+    decidedAt: Date.now()
+  });
+  removePendingApproval(id, pendingPath);
+  return true;
 }
 
 let writeSequence = 0;

@@ -3,14 +3,15 @@ import { mkdirSync, readFileSync, watchFile, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDesktopController } from '../../scripts/desktop-pet.mjs';
+import { listLiveConversations, resolveAgentApiExecutable, sendQuickReply, startQuickChat } from '../../scripts/conversation-bridge.mjs';
 import { createPoseScheduler, isWorkRecovering, leasedWork } from '../../scripts/pose-scheduler.mjs';
 import { bubbleDurationMs, minDisplayMs } from '../../desktop/quote-throttle.mjs';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { findHostAppDataDir } from '../../scripts/context-engine.mjs';
 import {
-  countRunningHookSessions, customQuotesPath, hookStatePath, quotaRefreshPath, quotaSnapshotPath, isConversationId,
+  agentApiPathFile, countRunningHookSessions, customQuotesPath, hookStatePath, quotaRefreshPath, quotaSnapshotPath, isConversationId,
   desktopMask, desktopRuntimeDir, desktopToyPath, displayKeys, readActiveConversation, readContextSnapshot, readHookState, readUnifiedConfig, reportVisibleConversation,
-  readJson, setUnifiedConfig, settingsPath, toggleDesktopMask, writeContextSnapshot, writeJson
+  readJson, setUnifiedConfig, settingsPath, toggleDesktopMask, writeApprovalDecision, writeContextSnapshot, writeJson
 } from '../../scripts/runtime-paths.mjs';
 import { createContextSource } from './context.mjs';
 import { createConversationBubbles, createPetPokes, createSleepTaps, isWorking } from './interactions.mjs';
@@ -27,6 +28,8 @@ try {
   const runtimeDir = dirname(desktopRuntimeDir);
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(runtimeDir, 'node-path'), process.execPath + '\n', { mode: 0o600 });
+  const agentApi = resolveAgentApiExecutable();
+  if (agentApi) writeFileSync(agentApiPathFile, agentApi + '\n', { mode: 0o600 });
 } catch {}
 
 if (process.platform === 'win32') {
@@ -556,6 +559,28 @@ app.api('/api/quota/refresh', async data => {
   await refreshQuota();
   return snapshot(data);
 });
+const transcriptCache = new Map();
+app.api('/api/conversations', async () => jsonResponse(await listLiveConversations({ transcriptCache })), 'GET');
+app.api('/api/conversations/reply', async data => {
+  const result = await sendQuickReply({
+    conversationId: data?.conversationId,
+    prompt: data?.prompt,
+    cwd: data?.cwd
+  });
+  return jsonResponse(result, result.ok ? 200 : 400);
+}, 'POST');
+app.api('/api/conversations/new', async data => {
+  const result = await startQuickChat({
+    prompt: data?.prompt,
+    cwd: data?.cwd,
+    projectId: data?.projectId
+  });
+  return jsonResponse(result, result.ok ? 200 : 400);
+}, 'POST');
+app.api('/api/approvals/decide', data => {
+  const ok = writeApprovalDecision(data?.id, data?.decision, data?.reason);
+  return jsonResponse({ ok }, ok ? 200 : 400);
+}, 'POST');
 
 let lastStopId = readJson(hookStatePath)?.lastStopEvent?.id;
 

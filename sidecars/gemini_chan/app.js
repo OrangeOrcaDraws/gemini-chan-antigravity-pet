@@ -19,9 +19,9 @@ let pickers;
 const label = (key, values) => t(language, key, values);
 const sound = createSoundPlayer(window.AudioContext, () => Boolean(data?.settings.sfxEnabled));
 const displaySwitches = ['showPet', 'showQuotaRing', 'showContextRing'];
-const settingSwitches = [...displaySwitches, 'alwaysOnTop', 'showSidecarDesktopControls', 'showSidecarContextCard',
+const settingSwitches = [...displaySwitches, 'alwaysOnTop', 'quickApproveEnabled', 'showSidecarDesktopControls', 'showSidecarContextCard',
   'showSidecarQuotaCard', 'checkUpdates', 'showBubble', 'quietBubbles', 'sfxEnabled'];
-const settingChoices = ['side', 'scale', 'contextRingMode', 'quotaSelection', 'language'];
+const settingChoices = ['hubPillDisplay', 'side', 'scale', 'contextRingMode', 'quotaSelection', 'language'];
 let contextKey;
 let quoteTimer;
 let clearVisual;
@@ -550,7 +550,8 @@ $('update-dismiss').addEventListener('click', () => {
 
 function renderSettings(config) {
   for (const key of settingSwitches) $('pref-' + key).checked = config[key] === true;
-  for (const key of settingChoices) $('pref-' + key).value = String(config[key] ?? '');
+  const resolved = { ...config, hubPillDisplay: config.hubPillDisplay ?? 'click' };
+  for (const key of settingChoices) $('pref-' + key).value = String(resolved[key] ?? '');
   document.documentElement.dataset.desktopControls = String(config.showSidecarDesktopControls !== false);
   const active = data?.desktopPet?.active === true;
   const visible = active && displaySwitches.some(key => config[key]);

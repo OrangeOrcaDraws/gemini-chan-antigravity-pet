@@ -495,7 +495,10 @@ function bindDrag(element, kind) {
     } else if (moved && !alreadyLifted && !motion.matches) {
       lift = 31;
       landing = true;
-    } else if (!moved && short) api.headpat();
+    } else if (!moved && short) {
+      api.toggleClickOverlays();
+      api.headpat();
+    }
   });
 
   for (const event of ['pointercancel', 'lostpointercapture']) {
@@ -519,13 +522,17 @@ bubble.addEventListener('keydown', event => {
 
 character.addEventListener('click', event => {
   if (event.detail !== 0) return;
+  api.toggleClickOverlays();
   api.headpat();
 });
 document.addEventListener('contextmenu', event => {
   event.preventDefault();
   api.menu();
 });
-character.addEventListener('dblclick', () => { if (state?.toy) api.putToyAway(); });
+character.addEventListener('dblclick', () => {
+  if (state?.toy) api.putToyAway();
+  else api.openHub();
+});
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   popover.close();

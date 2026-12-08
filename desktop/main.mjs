@@ -4,8 +4,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   desktopMask, desktopPidPath, desktopQuitPath, desktopScales, desktopToyPath, displayKeys, desktopSettingsPath as preferencesPath,
-  isDesktopSide, readJson, readUnifiedConfig, setUnifiedConfig, watchUnifiedConfig, writeJson
+  hookStatePath, isDesktopSide, pendingApprovalsPath, readJson, readUnifiedConfig,
+  setUnifiedConfig, watchUnifiedConfig, writeApprovalDecision, writeJson
 } from '../scripts/runtime-paths.mjs';
+import { listLiveConversations, sendQuickReply, startQuickChat } from '../scripts/conversation-bridge.mjs';
 import { clearDesktopRecord, sameDesktopInstance, watchDesktopParent } from '../scripts/desktop-pet.mjs';
 import { createCompactionTracker } from '../scripts/context-engine.mjs';
 import { contextTokenCount } from '../scripts/context-display.mjs';
@@ -109,6 +111,20 @@ async function start() {
   let rects = [];
   let windowScale;
   let ignoringMouse;
+  let hubWindow;
+  let stackWindow;
+  let hubPollTimer;
+  let hubUpdating = false;
+  let hubUpdateQueued = false;
+  let lastHubStateKey = '';
+  let lastStackStateKey = '';
+  let stackRevealed = false;
+  let hubFocusSeq = 0;
+  let hubFocusState = {};
+  const seenApprovalIds = new Set();
+  const transcriptCache = new Map();
+  const hubSize = { width: 320, height: 336 };
+  const stackSize = { width: 312, height: 112 };
 
   const window = new BrowserWindow({
     ...baseSize, title: character.name, icon: character.logoPath,
@@ -141,8 +157,15 @@ async function start() {
   setMouseIgnored(true);
 
   function setAlwaysOnTop() {
-    if (settings.alwaysOnTop) window.setAlwaysOnTop(true, 'screen-saver', 1);
-    else window.setAlwaysOnTop(false);
+    if (settings.alwaysOnTop) {
+      window.setAlwaysOnTop(true, 'screen-saver', 1);
+      if (hubWindow && !hubWindow.isDestroyed()) hubWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+      if (stackWindow && !stackWindow.isDestroyed()) stackWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    } else {
+      window.setAlwaysOnTop(false);
+      if (hubWindow && !hubWindow.isDestroyed()) hubWindow.setAlwaysOnTop(false);
+      if (stackWindow && !stackWindow.isDestroyed()) stackWindow.setAlwaysOnTop(false);
+    }
   }
 
   function setMouseIgnored(value) {
@@ -190,6 +213,7 @@ async function start() {
     const [actualX, actualY] = window.getPosition();
     position = { x: actualX, y: actualY };
     nearEdge = petNearHorizontalEdge(position, layoutSide, windowScale, presentation, display.workArea);
+    if (stackWindow && !stackWindow.isDestroyed() && stackWindow.isVisible()) placeStackWindow();
     syncInput();
     return changedSide;
   }
@@ -223,9 +247,238 @@ async function start() {
       settings.alwaysOnTop = presentation.alwaysOnTop;
       setAlwaysOnTop();
     }
+    if (previous.hubPillDisplay !== presentation.hubPillDisplay) {
+      stackRevealed = false;
+      void refreshHub({ allowAutoPopup: false });
+    }
     settings.showBubble = presentation.showBubble;
     settings.quietBubbles = presentation.quietBubbles;
     quotaSelection = presentation.quotaSelection;
+  }
+
+  function ensureHubWindow() {
+    if (hubWindow && !hubWindow.isDestroyed()) return hubWindow;
+    hubWindow = new BrowserWindow({
+      width: hubSize.width,
+      height: hubSize.height,
+      title: character.name,
+      icon: character.logoPath,
+      transparent: true,
+      backgroundColor: '#00000000',
+      frame: false,
+      hasShadow: true,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      focusable: true,
+      skipTaskbar: true,
+      show: false,
+      ...(mac && { type: 'panel', acceptFirstMouse: true }),
+      webPreferences: { preload: localFile('./hub-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
+    });
+    hubWindow.setMenuBarVisibility(false);
+    if (mac) {
+      hubWindow.setWindowButtonVisibility(false);
+      hubWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    }
+    if (settings.alwaysOnTop) hubWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    const hubPage = hubWindow.webContents;
+    hubPage.on('will-navigate', event => event.preventDefault());
+    hubPage.setWindowOpenHandler(() => ({ action: 'deny' }));
+    hubWindow.on('close', event => {
+      if (exiting) return;
+      event.preventDefault();
+      hubWindow.hide();
+      update();
+    });
+    hubWindow.on('hide', () => update());
+    hubWindow.on('show', () => update());
+    void hubWindow.loadFile(localFile('./hub.html'));
+    return hubWindow;
+  }
+
+  function placeHubWindow() {
+    const target = ensureHubWindow();
+    const scale = windowScale ?? settings.scale;
+    const anchor = position
+      ? desktopAnchorPoint(position, layoutSide, scale, presentation)
+      : (() => {
+          const area = screen.getPrimaryDisplay().workArea;
+          return { x: area.x + area.width - 180, y: area.y + area.height - 160 };
+        })();
+    const workArea = screen.getDisplayNearestPoint(anchor).workArea;
+    const sideGap = Math.round(125 * scale);
+    const preferredX = layoutSide === 'left'
+      ? anchor.x - sideGap - hubSize.width
+      : anchor.x + sideGap;
+    const x = Math.min(Math.max(Math.round(preferredX), workArea.x + 8), Math.max(workArea.x + 8, workArea.x + workArea.width - hubSize.width - 8));
+    const petBottom = (position?.y ?? workArea.y + workArea.height - Math.round(baseSize.height * scale) - 18) + Math.round(baseSize.height * scale);
+    const preferredY = petBottom - Math.round(16 * scale) - hubSize.height;
+    const y = Math.min(Math.max(Math.round(preferredY), workArea.y + 8), Math.max(workArea.y + 8, workArea.y + workArea.height - hubSize.height - 8));
+    target.setBounds({ x, y, width: hubSize.width, height: hubSize.height });
+  }
+
+  function ensureStackWindow() {
+    if (stackWindow && !stackWindow.isDestroyed()) return stackWindow;
+    stackWindow = new BrowserWindow({
+      width: stackSize.width,
+      height: stackSize.height,
+      title: character.name,
+      icon: character.logoPath,
+      transparent: true,
+      backgroundColor: '#00000000',
+      frame: false,
+      hasShadow: false,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      focusable: false,
+      skipTaskbar: true,
+      show: false,
+      ...(mac && { type: 'panel', acceptFirstMouse: true }),
+      webPreferences: { preload: localFile('./stack-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
+    });
+    stackWindow.setMenuBarVisibility(false);
+    if (mac) {
+      stackWindow.setWindowButtonVisibility(false);
+      stackWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    }
+    if (settings.alwaysOnTop) stackWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    const stackPage = stackWindow.webContents;
+    stackPage.on('will-navigate', event => event.preventDefault());
+    stackPage.setWindowOpenHandler(() => ({ action: 'deny' }));
+    stackWindow.on('close', event => {
+      if (exiting) return;
+      event.preventDefault();
+      stackWindow.hide();
+    });
+    void stackWindow.loadFile(localFile('./stack.html'));
+    return stackWindow;
+  }
+
+  function placeStackWindow() {
+    const target = ensureStackWindow();
+    const scale = windowScale ?? settings.scale;
+    const anchor = position
+      ? desktopAnchorPoint(position, layoutSide, scale, presentation)
+      : (() => {
+          const area = screen.getPrimaryDisplay().workArea;
+          return { x: area.x + area.width - 180, y: area.y + area.height - 160 };
+        })();
+    const workArea = screen.getDisplayNearestPoint(anchor).workArea;
+    const width = stackSize.width;
+    const height = stackSize.height;
+    const x = Math.min(Math.max(Math.round(anchor.x - width / 2), workArea.x + 8), Math.max(workArea.x + 8, workArea.x + workArea.width - width - 8));
+    const headTop = (position?.y ?? workArea.y + workArea.height - Math.round(baseSize.height * scale) - 18) + Math.round(24 * scale);
+    const preferredY = headTop - height;
+    const y = Math.min(Math.max(Math.round(preferredY), workArea.y + 6), Math.max(workArea.y + 6, workArea.y + workArea.height - height - 8));
+    target.setBounds({ x, y, width, height });
+  }
+
+  function shouldShowStack(payload) {
+    if (!window.isVisible() || !payload) return false;
+    if (presentation.hubPillDisplay === 'hidden') return false;
+    if (payload.waitingCount > 0) return true;
+    if (presentation.hubPillDisplay === 'always') return payload.runningCount > 0 || stackRevealed;
+    return stackRevealed;
+  }
+
+  async function showStack(payload) {
+    const target = ensureStackWindow();
+    if (target.webContents.isLoading()) {
+      await new Promise(resolveReady => target.webContents.once('did-finish-load', resolveReady));
+    }
+    placeStackWindow();
+    const stateKey = JSON.stringify(payload);
+    if (stateKey !== lastStackStateKey || !target.isVisible()) {
+      lastStackStateKey = stateKey;
+      target.webContents.send('stack:update', payload);
+    }
+    if (!target.isVisible()) target.showInactive();
+    if (mac) target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    if (settings.alwaysOnTop) target.setAlwaysOnTop(true, 'screen-saver', 1);
+  }
+
+  async function buildHubPayload() {
+    const live = await listLiveConversations({ transcriptCache });
+    return {
+      ...live,
+      language: presentation.language,
+      quickApproveEnabled: presentation.quickApproveEnabled
+    };
+  }
+
+  async function refreshHub({ allowAutoPopup = true } = {}) {
+    if (exiting) return null;
+    if (hubUpdating) {
+      hubUpdateQueued = true;
+      return null;
+    }
+    hubUpdating = true;
+    try {
+      const payload = await buildHubPayload();
+      const newApprovals = payload.pendingApprovals.filter(item => !seenApprovalIds.has(item.id));
+      for (const item of newApprovals) seenApprovalIds.add(item.id);
+      for (const id of [...seenApprovalIds]) {
+        if (!payload.pendingApprovals.some(item => item.id === id)) seenApprovalIds.delete(id);
+      }
+      if (allowAutoPopup && newApprovals.length > 0 && presentation.quickApproveEnabled) {
+        if (presentation.hubPillDisplay !== 'hidden') await showStack(payload);
+        else await openHub({ focus: false });
+        playSound('bell');
+      }
+      if (shouldShowStack(payload)) {
+        await showStack(payload);
+      } else if (stackWindow && !stackWindow.isDestroyed() && stackWindow.isVisible()) {
+        stackWindow.hide();
+      }
+      if (hubWindow && !hubWindow.isDestroyed() && !hubWindow.webContents.isCrashed()) {
+        const fullPayload = { ...payload, ...hubFocusState };
+        const stateKey = JSON.stringify(fullPayload);
+        if (stateKey !== lastHubStateKey || hubWindow.isVisible()) {
+          lastHubStateKey = stateKey;
+          hubWindow.webContents.send('hub:update', fullPayload);
+        }
+      }
+      return payload;
+    } finally {
+      hubUpdating = false;
+      if (hubUpdateQueued) {
+        hubUpdateQueued = false;
+        void refreshHub({ allowAutoPopup });
+      }
+    }
+  }
+
+  async function openHub({ focus = true, conversationId, tab } = {}) {
+    const target = ensureHubWindow();
+    if (target.webContents.isLoading()) {
+      await new Promise(resolveReady => target.webContents.once('did-finish-load', resolveReady));
+    }
+    placeHubWindow();
+    const payload = await buildHubPayload();
+    hubFocusState = {
+      focusRequestId: ++hubFocusSeq,
+      ...(conversationId ? { focusConversationId: conversationId } : {}),
+      ...(tab ? { focusTab: tab } : {})
+    };
+    const fullPayload = { ...payload, ...hubFocusState };
+    lastHubStateKey = JSON.stringify(fullPayload);
+    target.webContents.send('hub:update', fullPayload);
+    if (focus) target.show();
+    else target.showInactive();
+    if (mac) target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    if (settings.alwaysOnTop) target.setAlwaysOnTop(true, 'screen-saver', 1);
+    update();
+  }
+
+  async function toggleHub() {
+    if (hubWindow && !hubWindow.isDestroyed() && hubWindow.isVisible()) {
+      hubWindow.hide();
+      update();
+    } else {
+      await openHub({ focus: true });
+    }
   }
 
   function syncToy() {
@@ -437,6 +690,8 @@ async function start() {
       click: item => changePresentation(setting, item.checked)
     });
     return Menu.buildFromTemplate([
+      { label: label('Live Conversations & Quick Chat'), click: () => { void openHub({ focus: true }); } },
+      { type: 'separator' },
       { label: label(source.followLabel), type: 'checkbox', checked: selected === null,
         click: () => selectAction(null) },
       { label: label('Lock Selected Action'), type: 'checkbox', checked: settings.lockAction,
@@ -463,6 +718,11 @@ async function start() {
       shared('Show Pet', 'showPet'),
       shared('Show Quota Ring', 'showQuotaRing'),
       shared('Show Context Ring', 'showContextRing'),
+      { label: label('Show Quick Chat Pill'), submenu: [['Always Show', 'always'], ['Click to Show', 'click'], ['Hide', 'hidden']].map(([key, mode]) => ({
+        label: label(key), type: 'radio', checked: prefs.hubPillDisplay === mode,
+        click: () => changePresentation('hubPillDisplay', mode)
+      })) },
+      shared('Quick Approve Tools', 'quickApproveEnabled'),
       { label: label('Quota Ring'), submenu: quotaEntries.map(({ id, name }) => ({
         label: quotaName(language, name), type: 'radio', checked: prefs.quotaSelection === id,
         click: () => changePresentation('quotaSelection', id)
@@ -594,6 +854,87 @@ async function start() {
   listen('pet:menu', () => {
     buildMenu().popup({ window });
   });
+  listen('pet:toggle-click-overlays', () => {
+    if (presentation.hubPillDisplay === 'hidden') return;
+    stackRevealed = !stackRevealed;
+    void refreshHub({ allowAutoPopup: false });
+  });
+  listen('pet:hub-toggle', () => { void toggleHub(); });
+  listen('pet:hub-open', () => { void openHub({ focus: true }); });
+  ipcMain.handle('stack:init', async event => {
+    if (!stackWindow || stackWindow.isDestroyed() || event.sender !== stackWindow.webContents) return undefined;
+    return buildHubPayload();
+  });
+  ipcMain.on('stack:resize', (event, height) => {
+    if (!stackWindow || stackWindow.isDestroyed() || event.sender !== stackWindow.webContents) return;
+    const clamped = Math.min(340, Math.max(56, Math.round(Number(height) || 112)));
+    if (clamped !== stackSize.height) {
+      stackSize.height = clamped;
+      placeStackWindow();
+    }
+  });
+  ipcMain.on('stack:collapse', event => {
+    if (!stackWindow || stackWindow.isDestroyed() || event.sender !== stackWindow.webContents) return;
+    stackRevealed = false;
+    stackWindow.hide();
+  });
+  ipcMain.on('stack:open-conversation', (event, payload) => {
+    if (!stackWindow || stackWindow.isDestroyed() || event.sender !== stackWindow.webContents) return;
+    void openHub({ focus: true, conversationId: payload?.conversationId, tab: payload?.tab });
+  });
+  ipcMain.handle('stack:decide-approval', async (event, payload) => {
+    if (!stackWindow || stackWindow.isDestroyed() || event.sender !== stackWindow.webContents) return { ok: false };
+    const ok = writeApprovalDecision(payload?.id, payload?.decision, payload?.reason);
+    await refreshHub({ allowAutoPopup: false });
+    update();
+    return { ok };
+  });
+  ipcMain.handle('hub:init', async event => {
+    if (!hubWindow || hubWindow.isDestroyed() || event.sender !== hubWindow.webContents) return undefined;
+    return { ...(await buildHubPayload()), ...hubFocusState };
+  });
+  ipcMain.handle('hub:refresh', async event => {
+    if (!hubWindow || hubWindow.isDestroyed() || event.sender !== hubWindow.webContents) return undefined;
+    return refreshHub({ allowAutoPopup: false });
+  });
+  ipcMain.on('hub:close', event => {
+    if (hubWindow && !hubWindow.isDestroyed() && event.sender === hubWindow.webContents) {
+      hubWindow.hide();
+      update();
+    }
+  });
+  ipcMain.on('hub:focus', event => {
+    if (hubWindow && !hubWindow.isDestroyed() && event.sender === hubWindow.webContents) {
+      hubWindow.focus();
+    }
+  });
+  ipcMain.handle('hub:reply', async (event, payload) => {
+    if (!hubWindow || hubWindow.isDestroyed() || event.sender !== hubWindow.webContents) return { ok: false };
+    const result = await sendQuickReply({
+      conversationId: payload?.conversationId,
+      prompt: payload?.prompt,
+      cwd: payload?.cwd
+    });
+    void refreshHub({ allowAutoPopup: false });
+    return result;
+  });
+  ipcMain.handle('hub:new-chat', async (event, payload) => {
+    if (!hubWindow || hubWindow.isDestroyed() || event.sender !== hubWindow.webContents) return { ok: false };
+    const result = await startQuickChat({
+      prompt: payload?.prompt,
+      cwd: payload?.cwd,
+      projectId: payload?.projectId
+    });
+    void refreshHub({ allowAutoPopup: false });
+    return result;
+  });
+  ipcMain.handle('hub:decide-approval', async (event, payload) => {
+    if (!hubWindow || hubWindow.isDestroyed() || event.sender !== hubWindow.webContents) return { ok: false };
+    const ok = writeApprovalDecision(payload?.id, payload?.decision, payload?.reason);
+    await refreshHub({ allowAutoPopup: false });
+    update();
+    return { ok };
+  });
   listen('pet:hit-regions', regions => {
     if (!Array.isArray(regions) || regions.length > 6 || !regions.every(rect =>
       rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) &&
@@ -629,7 +970,10 @@ async function start() {
     globalShortcut.unregisterAll();
     clearInterval(updateTimer);
     clearInterval(inputTimer);
+    clearInterval(hubPollTimer);
     stopWatchdog?.();
+    if (hubWindow && !hubWindow.isDestroyed()) hubWindow.destroy();
+    if (stackWindow && !stackWindow.isDestroyed()) stackWindow.destroy();
     save();
   });
   window.on('close', event => {
@@ -645,6 +989,7 @@ async function start() {
   window.on('hide', () => {
     endDrag();
     setMouseIgnored(true);
+    if (stackWindow && !stackWindow.isDestroyed() && stackWindow.isVisible()) stackWindow.hide();
   });
 
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
@@ -681,9 +1026,21 @@ async function start() {
   update();
   updateTimer = setInterval(update, 300);
   const toyWatcher = watchFile(desktopToyPath, { interval: 100, persistent: false }, () => update());
+  const approvalWatcher = watchFile(pendingApprovalsPath, { interval: 150, persistent: false }, () => {
+    void refreshHub({ allowAutoPopup: true });
+  });
+  const hookWatcher = watchFile(hookStatePath, { interval: 300, persistent: false }, () => {
+    void refreshHub({ allowAutoPopup: false });
+  });
+  void refreshHub({ allowAutoPopup: true });
+  hubPollTimer = setInterval(() => {
+    void refreshHub({ allowAutoPopup: true });
+  }, 1500);
   app.once('before-quit', () => {
     configMonitor.close();
     toyWatcher.stop();
+    approvalWatcher.stop();
+    hookWatcher.stop();
   });
 
   try {

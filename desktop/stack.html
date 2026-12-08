@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';">
+  <title>Live Conversations</title>
+  <link rel="stylesheet" href="stack.css">
+  <script src="stack.js" type="module"></script>
+</head>
+<body>
+  <main id="stack-root" class="stack-root">
+    <header class="stack-bar">
+      <button id="stack-summary" class="stack-summary" type="button">
+        <span class="summary-dot" aria-hidden="true"></span>
+        <span id="summary-text">Conversations</span>
+      </button>
+      <div class="stack-bar-actions">
+        <button id="stack-new" class="mini-btn" type="button">+ New Chat</button>
+        <button id="stack-close" class="mini-icon" type="button" title="Close" aria-label="Close">×</button>
+      </div>
+    </header>
+    <section id="stack-deck" class="stack-deck" aria-live="polite"></section>
+  </main>
+</body>
+</html>

@@ -21,7 +21,7 @@
           {
             "type": "command",
             "command": "./scripts/run-hook.sh",
-            "timeout": 2
+            "timeout": 60
           }
         ]
       }

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';">
+  <title>Gemini-chan Hub</title>
+  <link rel="stylesheet" href="hub.css">
+  <script src="hub.js" type="module"></script>
+</head>
+<body>
+  <main class="hub-card" role="dialog" aria-label="Live Conversations &amp; Quick Chat">
+    <header class="hub-header">
+      <div class="hub-head-left">
+        <span class="hub-star" aria-hidden="true">✦</span>
+        <nav class="tabs" role="tablist">
+          <button id="tab-conversations" class="tab" type="button" role="tab" aria-selected="true">Conversations</button>
+          <button id="tab-new-chat" class="tab" type="button" role="tab" aria-selected="false">New Chat</button>
+        </nav>
+        <span id="hub-badge" class="hub-badge" hidden></span>
+      </div>
+      <div class="hub-actions">
+        <button id="hub-refresh" class="icon-btn" type="button" title="Refresh" aria-label="Refresh">↻</button>
+        <button id="hub-close" class="icon-btn" type="button" title="Close" aria-label="Close">×</button>
+      </div>
+    </header>
+
+    <section id="approvals-section" class="approvals" hidden>
+      <div class="section-heading">
+        <span class="approval-dot" aria-hidden="true"></span>
+        <span id="approvals-title">Approval Required</span>
+      </div>
+      <div id="approvals-list" class="approvals-list"></div>
+    </section>
+
+    <p id="hub-toast" class="hub-toast" role="status" hidden></p>
+
+    <section id="panel-conversations" class="panel-body">
+      <div id="conversations-list" class="conversations-list"></div>
+      <p id="conversations-empty" class="empty-note" hidden>No active conversations</p>
+
+      <form id="reply-form" class="composer" hidden>
+        <div id="reply-target" class="composer-target"></div>
+        <div class="composer-box">
+          <textarea id="reply-input" rows="1" placeholder="Quick reply…"></textarea>
+          <button id="reply-send" class="primary-btn" type="submit">Send</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="panel-new-chat" class="panel-body" hidden>
+      <form id="new-chat-form" class="composer new-chat-composer">
+        <div id="new-chat-workspace" class="composer-target"></div>
+        <div class="composer-box composer-box-tall">
+          <textarea id="new-chat-input" rows="4" placeholder="Start a new conversation…"></textarea>
+        </div>
+        <div class="composer-footer">
+          <button id="new-chat-send" class="primary-btn" type="submit">Send</button>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
