@@ -592,7 +592,18 @@ async function start() {
     catch (error) { log('Could not request quota refresh', error); }
   });
   listen('pet:menu', () => {
-    buildMenu().popup({ window });
+    if (window.isDestroyed()) return;
+    const win32 = process.platform === 'win32';
+    if (win32) {
+      window.setFocusable(true);
+      window.focus();
+    }
+    buildMenu().popup({
+      window,
+      callback: () => {
+        if (win32 && !window.isDestroyed()) window.setFocusable(false);
+      }
+    });
   });
   listen('pet:hit-regions', regions => {
     if (!Array.isArray(regions) || regions.length > 6 || !regions.every(rect =>
