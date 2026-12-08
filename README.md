@@ -94,6 +94,7 @@ node scripts/setup-desktop.mjs
 ### Controls & Shortcuts
 
 - Click **Desktop Pet** (**桌宠** in Chinese) in the Gemini-chan sidebar to pause or restore the desktop overlay. If only the rings are visible, the first click shows Gemini-chan alongside the rings.
+- **Auto-Start with Antigravity** is enabled by default and launches the desktop pet on session start or when the sidebar opens. **Close All Desktop Windows** pauses auto-start until the next session or an Antigravity restart.
 - Press **⌘⇧G** on macOS or **Ctrl+Shift+G** on Windows/Linux to toggle visibility while running, or use the system tray menu to hide, show, or quit.
 - A desktop pet launched from the sidebar exits automatically when Antigravity closes. For local development, run `npm install` inside `desktop/`. If the Electron binary is missing, run `node node_modules/electron/install.js`, then start with `npm start`.
 - The pet and both rings save independent positions in `unified-config.json` under the shared runtime directory. On Linux, use a composited X11 session or XWayland with a system tray.

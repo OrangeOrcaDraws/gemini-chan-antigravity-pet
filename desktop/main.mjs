@@ -3,8 +3,8 @@ import { watchFile } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  claimRoutineGreeting, desktopMask, desktopPidPath, desktopPositionKeys, desktopQuitPath, desktopScales, desktopToyPath,
-  unifiedConfigPath, readJson, readUnifiedConfig, resetDesktopPositions, setUnifiedConfig, watchUnifiedConfig, writeJson
+  claimRoutineGreeting, clearAutoStartDismissed, desktopMask, desktopPidPath, desktopPositionKeys, desktopQuitPath, desktopScales, desktopToyPath,
+  markAutoStartDismissed, unifiedConfigPath, readJson, readUnifiedConfig, resetDesktopPositions, setUnifiedConfig, watchUnifiedConfig, writeJson
 } from '../scripts/runtime-paths.mjs';
 import { clearDesktopRecord, desktopHeartbeatIntervalMs, sameDesktopInstance, watchDesktopParent } from '../scripts/desktop-pet.mjs';
 import { createCompactionTracker } from '../scripts/context-engine.mjs';
@@ -243,6 +243,7 @@ async function start() {
   function publishDesktopStatus() {
     if (desktopPublished) return;
     desktopPublished = true;
+    try { clearAutoStartDismissed(); } catch {}
     const heartbeat = () => {
       try { writeJson(desktopPidPath, { ...instance, heartbeatAt: Date.now() }); }
       catch (error) { log('Could not publish desktop pet status', error); }
@@ -751,6 +752,7 @@ async function start() {
         }))
       })),
       shared(mac ? 'Show Dock Icon' : 'Show Taskbar Icon', 'showDockIcon'),
+      shared('Auto-Start with Antigravity', 'autoStartDesktop'),
       { label: label('Quota Ring'), submenu: quotaEntries.map(({ id, name }) => ({
         label: quotaName(language, name), type: 'radio', checked: prefs.quotaSelection === id,
         click: () => changePresentation('quotaSelection', id)
@@ -785,7 +787,10 @@ async function start() {
       { label: label(overlayHidden ? 'Show Desktop Window' : 'Hide Desktop Window'),
         accelerator: visibilityShortcut, click: toggleVisibility },
       { type: 'separator' },
-      { label: label('Close All Desktop Windows'), click: () => app.quit() }
+      { label: label('Close All Desktop Windows'), click: () => {
+        try { markAutoStartDismissed(Number(process.env.GEMINI_CHAN_HOST_PID) || null); } catch {}
+        app.quit();
+      } }
     ]);
   }
 

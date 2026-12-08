@@ -35,6 +35,7 @@ export const quotaRefreshPath = join(runtime, 'quota-refresh.json');
 export const desktopLauncherPath = join(runtime, 'desktop-launcher.json');
 export const desktopPidPath = join(runtime, 'desktop-pet.pid');
 export const desktopQuitPath = join(runtime, 'desktop-pet-quit.json');
+export const desktopAutoStartPath = join(runtime, 'desktop-autostart.json');
 export const desktopRuntimeDir = join(runtime, 'desktop-runtime');
 
 export function readJson(path) {
@@ -111,7 +112,7 @@ const booleanDefaults = {
   showPet: true, showQuotaRing: true, showContextRing: true,
   sfxEnabled: false, showBubble: true, quietBubbles: true, alwaysOnTop: true, showDockIcon: false,
   showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: true, checkUpdates: true, autoMode: true,
-  ignoreReducedMotion: false
+  ignoreReducedMotion: false, autoStartDesktop: true
 };
 const pinnableActions = new Set(JSON.parse(readFileSync(new URL('../sidecars/gemini_chan/actions.json', import.meta.url), 'utf8'))
   .filter(action => action.oneShot !== true).map(action => action.id));
@@ -133,6 +134,48 @@ const lockWait = new Int32Array(new SharedArrayBuffer(4));
 
 export function desktopMask(config) {
   return displayKeys.reduce((mask, key, index) => mask | (config[key] ? 1 << index : 0), 0);
+}
+
+const autoStartDismissWindowMs = 12 * 3600_000;
+
+export function isAutoStartDismissed(path = desktopAutoStartPath, now = Date.now(), signal = process.kill) {
+  const state = readJson(path);
+  if (!state?.dismissedAt) return false;
+  if (Number.isSafeInteger(state.hostPid) && state.hostPid > 1) {
+    try { signal(state.hostPid, 0); }
+    catch (err) { if (err.code === 'ESRCH') return false; }
+  }
+  if (now - state.dismissedAt > autoStartDismissWindowMs) return false;
+  return true;
+}
+
+export function markAutoStartDismissed(hostPid, path = desktopAutoStartPath, now = Date.now()) {
+  return withFileLock(path, () => {
+    const state = readJson(path) ?? {};
+    writeJson(path, {
+      ...state, dismissedAt: now,
+      hostPid: Number.isSafeInteger(hostPid) && hostPid > 1 ? hostPid : null
+    });
+  });
+}
+
+export function clearAutoStartDismissed(path = desktopAutoStartPath) {
+  return withFileLock(path, () => {
+    const state = readJson(path);
+    if (!state?.dismissedAt) return true;
+    writeJson(path, { ...state, dismissedAt: null, hostPid: null });
+    return true;
+  });
+}
+
+export function claimAutoStartAttempt(path = desktopAutoStartPath, now = Date.now(), cooldownMs = 10_000) {
+  return withFileLock(path, () => {
+    const state = readJson(path) ?? {};
+    if (Number.isFinite(state.lastAttemptAt) && now >= state.lastAttemptAt &&
+        now - state.lastAttemptAt < cooldownMs) return false;
+    writeJson(path, { ...state, dismissedAt: null, hostPid: null, lastAttemptAt: now });
+    return true;
+  });
 }
 
 function normalizeRingDisplay(mode, visible) {

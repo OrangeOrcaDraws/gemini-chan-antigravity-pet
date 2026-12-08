@@ -107,7 +107,7 @@ test('all five desktop sizes appear in the drawer and size the window and its zo
   });
 });
 
-function runSidecarTest(t, script, { scopedHost = false, controlledClock = false, simulateWindows = false, beforeImport = '' } = {}) {
+function runSidecarTest(t, script, { scopedHost = false, controlledClock = false, simulateWindows = false, beforeImport = '', allowAutoStart = false } = {}) {
   const runtime = mkdtempSync(join(tmpdir(), 'gemini-side-'));
   t.after(() => rmSync(runtime, { recursive: true }));
   let pluginDir = root;
@@ -207,7 +207,7 @@ function runSidecarTest(t, script, { scopedHost = false, controlledClock = false
   `], {
     cwd: pluginDir,
     env: { ...process.env, HOME: runtime, USERPROFILE: runtime,
-      GEMINI_CHAN_DATA_DIR: runtime,
+      GEMINI_CHAN_DATA_DIR: runtime, GEMINI_CHAN_DISABLE_AUTOSTART: allowAutoStart ? '0' : '1',
       ANTIGRAVITY_EXECUTABLE_DATA_DIR: scopedHost ? join(runtime, 'host', 'sidecar_data', 'gemini-chan') : '' },
     encoding: 'utf8',
     timeout: 5000
@@ -1031,7 +1031,7 @@ function bridge(t) {
   const hook = (event, fields = {}, invalidInput) => {
     const result = spawnSync(process.execPath, [join(root, 'scripts/hook-bridge.mjs')], {
       input: invalidInput ?? JSON.stringify({ conversationId: 'test-session', hookEventName: event, ...fields }),
-      env: { ...process.env, GEMINI_CHAN_DATA_DIR: runtime },
+      env: { ...process.env, GEMINI_CHAN_DATA_DIR: runtime, GEMINI_CHAN_DISABLE_AUTOSTART: '1' },
       encoding: 'utf8',
       timeout: 2000
     });
@@ -1046,6 +1046,68 @@ function bridge(t) {
   hook.runtime = runtime;
   return hook;
 }
+
+test('auto-start launches desktop pet with Antigravity, respects dismissal and cooldown, and wires UI', t => {
+  const runtime = mkdtempSync(join(tmpdir(), 'gemini-autostart-'));
+  t.after(() => rmSync(runtime, { recursive: true, force: true }));
+  writeJson(join(runtime, 'unified-config.json'), { showPet: true, autoStartDesktop: true });
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { clearAutoStartDismissed, markAutoStartDismissed, readJson, writeJson } from './scripts/runtime-paths.mjs';
+    import { maybeAutoStartDesktop } from './scripts/hook-bridge.mjs';
+    import { t } from './sidecars/gemini_chan/i18n.mjs';
+    const runtime = process.env.GEMINI_CHAN_DATA_DIR;
+    const configPath = join(runtime, 'unified-config.json');
+    const autoStartPath = join(runtime, 'desktop-autostart.json');
+    const pidPath = join(runtime, 'desktop-pet.pid');
+    let launches = 0;
+    const launcher = () => { launches++; return true; };
+    const options = { configPath, autoStartPath, pidPath, launcher, signal: () => {} };
+
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_000_000, options), true);
+    assert.equal(launches, 1);
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_000_001, options), false);
+    assert.equal(launches, 1);
+    assert.ok(readJson(autoStartPath).lastAttemptAt === 1_000_000);
+
+    markAutoStartDismissed(null, autoStartPath, 1_060_000);
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_062_000, options), false);
+    assert.equal(maybeAutoStartDesktop('PreInvocation', 1_080_000, options), false);
+    assert.equal(launches, 1);
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_080_000, options), true);
+    assert.equal(launches, 2);
+    clearAutoStartDismissed(autoStartPath);
+    assert.equal(readJson(autoStartPath).dismissedAt, null);
+
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_100_000, {
+      ...options, env: { GEMINI_CHAN_DISABLE_AUTOSTART: '1' }
+    }), false);
+    writeJson(configPath, { showPet: true, autoStartDesktop: false });
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_100_000, options), false);
+    writeJson(configPath, { showPet: false, showQuotaRing: false, showContextRing: false, autoStartDesktop: true });
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_100_000, options), false);
+
+    const html = readFileSync(join('sidecars/gemini_chan/index.html'), 'utf8');
+    assert.match(html, /id="pref-autoStartDesktop"/);
+    const app = readFileSync(join('sidecars/gemini_chan/app.js'), 'utf8');
+    assert.match(app, /settingSwitches = \\[[^\\]]*'autoStartDesktop'/);
+    const desktop = readFileSync(join('desktop/main.mjs'), 'utf8');
+    assert.match(desktop, /shared\\('Auto-Start with Antigravity', 'autoStartDesktop'\\)/);
+    assert.match(desktop, /markAutoStartDismissed\\(Number\\(process\\.env\\.GEMINI_CHAN_HOST_PID\\) \\|\\| null\\)/);
+    const sidecar = readFileSync(join('sidecars/gemini_chan/main.mjs'), 'utf8');
+    assert.match(sidecar, /GEMINI_CHAN_DISABLE_AUTOSTART !== '1'/);
+    assert.notEqual(t('zh', 'Auto-Start with Antigravity'), 'Auto-Start with Antigravity');
+  `], {
+    cwd: root,
+    env: { ...process.env, HOME: runtime, USERPROFILE: runtime,
+      GEMINI_CHAN_DATA_DIR: runtime, GEMINI_CHAN_DISABLE_AUTOSTART: '0' },
+    encoding: 'utf8',
+    timeout: 5000
+  });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+});
 
 test('desktop character loader resolves the shared assets and merges custom quotes', t => {
   const { runtime } = bridge(t);
@@ -2776,7 +2838,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
     language: 'zh', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
     side: 'right', scale: 1.2, skin: 'auto', quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false,
-    checkUpdates: true, autoMode: true, pinned: null, revision: 1
+    checkUpdates: true, autoMode: true, autoStartDesktop: true, pinned: null, revision: 1
   });
   assert.equal(readPresentation(oldPresentation).showPet, false);
   writeJson(oldPresentation, { language: 'en' });

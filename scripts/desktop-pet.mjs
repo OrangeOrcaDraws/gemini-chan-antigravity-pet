@@ -94,6 +94,36 @@ function desktopEnvironment(hostPid, platform) {
   return env;
 }
 
+function resolveDesktopInstallation(sibling, { launcherPath, runtimeDir, platform }) {
+  const checkout = readJson(launcherPath)?.desktopDir;
+  const appDirectory = statSync(join(sibling, 'package.json'), { throwIfNoEntry: false })?.isFile() ? sibling : checkout;
+  for (const directory of [runtimeDir, checkout, sibling]) {
+    const executable = electronExecutable(directory, platform);
+    if (executable && appDirectory) return { directory: appDirectory, executable };
+  }
+}
+
+export function launchDesktopDetached(sibling, {
+  launcherPath = desktopLauncherPath, pidPath = desktopPidPath, runtimeDir = desktopRuntimeDir,
+  hostPid, signal = process.kill, launch = spawn, platform = process.platform, onError
+} = {}) {
+  if (liveDesktopInstance(pidPath, signal)) return false;
+  const installed = resolveDesktopInstallation(sibling, { launcherPath, runtimeDir, platform });
+  if (!installed) return false;
+  try {
+    const child = launch(installed.executable, electronArgs(platform), {
+      cwd: installed.directory, env: desktopEnvironment(hostPid, platform),
+      detached: true, stdio: 'ignore', windowsHide: true
+    });
+    child.once('error', error => onError?.('Could not auto-start desktop pet', error));
+    child.unref();
+    return true;
+  } catch (error) {
+    onError?.('Could not auto-start desktop pet', error);
+    return false;
+  }
+}
+
 export function createDesktopController(sibling, {
   launcherPath = desktopLauncherPath, pidPath = desktopPidPath, quitPath = desktopQuitPath,
   runtimeDir = desktopRuntimeDir, hostPid, signal = process.kill, launch = spawn, wait = delay, platform = process.platform,
@@ -104,12 +134,7 @@ export function createDesktopController(sibling, {
   let transition;
 
   function installation() {
-    const checkout = readJson(launcherPath)?.desktopDir;
-    const appDirectory = statSync(join(sibling, 'package.json'), { throwIfNoEntry: false })?.isFile() ? sibling : checkout;
-    for (const directory of [runtimeDir, checkout, sibling]) {
-      const executable = electronExecutable(directory, platform);
-      if (executable && appDirectory) return { directory: appDirectory, executable };
-    }
+    return resolveDesktopInstallation(sibling, { launcherPath, runtimeDir, platform });
   }
 
   function status() {
