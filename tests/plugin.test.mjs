@@ -1934,6 +1934,19 @@ exit 2
   assert.equal(parsed.available, true);
   assert.deepEqual(quotaPool(parsed, 'gemini:5h'), { name: 'Gemini · 5h', fraction: 0.75, resetTime: late });
 
+  // Older agy versions reject `usage` with exit code 2; fallback invokes `-p /usage --output-format json`.
+  writeFileSync(fakeAgy, `#!/bin/sh
+if [ "$1" = "-p" ] && [ "$2" = "/usage" ] && [ "$3" = "--output-format" ] && [ "$4" = "json" ]; then
+  printf '%s\\n' '${JSON.stringify(expectedPayload)}'
+  exit 0
+fi
+echo 'Error: unexpected argument "usage".' >&2
+exit 2
+`, { mode: 0o755 });
+  const fallbackParsed = await fetchAgyQuota({ executable: fakeAgy });
+  assert.equal(fallbackParsed.available, true);
+  assert.deepEqual(quotaPool(fallbackParsed, 'gemini:5h'), { name: 'Gemini · 5h', fraction: 0.75, resetTime: late });
+
   writeFileSync(fakeAgy, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   assert.deepEqual(await fetchAgyQuota({ executable: fakeAgy }), emptyQuota);
 

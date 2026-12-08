@@ -73,7 +73,18 @@ export async function fetchAgyQuota({
       env: childEnv, timeout: timeoutMs, maxBuffer: 256 * 1024, windowsHide: true
     });
     return parseQuota(JSON.parse(stdout));
-  } catch {
-    return emptyQuota;
+  } catch (error) {
+    const detail = `${error?.stderr || ''} ${error?.message || ''}`;
+    const unsupportedUsage = !error?.killed &&
+      (error?.code === 2 || /unexpected argument.*usage|unknown (?:command|subcommand).*usage/i.test(detail));
+    if (!unsupportedUsage) return emptyQuota;
+    try {
+      const { stdout } = await runFile(command, ['-p', '/usage', '--output-format', 'json'], {
+        env: childEnv, timeout: timeoutMs === 15_000 ? 45_000 : timeoutMs, maxBuffer: 512 * 1024, windowsHide: true
+      });
+      return parseQuota(JSON.parse(stdout));
+    } catch {
+      return emptyQuota;
+    }
   }
 }
