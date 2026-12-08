@@ -20,10 +20,11 @@ export function characterHitRegion({ x, y, width, height }) {
 }
 
 // Matches the centered stage, bubble column and meters.
-function desktopFootprint(side, { showPet, showQuotaRing, showContextRing }) {
+function desktopFootprint(side, { showPet, showQuotaRing, showContextRing, edgeInset = 0 }) {
+  const inset = Number.isInteger(edgeInset) && edgeInset > 0 ? edgeInset : 0;
   const stageLeft = (baseSize.width - stageWidth + sidebarWidth) / 2;
-  const petLeft = stageLeft;
-  const petRight = petLeft + stageWidth;
+  const petLeft = stageLeft + inset;
+  const petRight = stageLeft + stageWidth - inset;
   const ringCount = Number(showQuotaRing) + Number(showContextRing);
   const ringRight = stageLeft - 4 + (showPet ? 0 : 52);
   const ringLeft = ringRight - ringCount * 52 - (ringCount === 2 ? 8 : 0);

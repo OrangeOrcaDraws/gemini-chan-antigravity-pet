@@ -104,6 +104,7 @@ const copy = {
   'Release notes': ['发布说明', 'リリースノート'],
   'Ignore this version': ['忽略此版本', 'このバージョンを無視'],
   'Copied': ['已复制', 'コピーしました'],
+  'Edge Inset': ['贴边缩进', '画面端の余白詰め'],
   'Show Quota Card': ['显示额度卡片', '利用枠カードを表示'],
   'Layout Side': ['布局位置', 'レイアウト位置'],
   'Left': ['左侧', '左'],

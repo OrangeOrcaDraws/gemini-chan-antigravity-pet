@@ -21,7 +21,7 @@ const sound = createSoundPlayer(window.AudioContext, () => Boolean(data?.setting
 const displaySwitches = ['showPet', 'showQuotaRing', 'showContextRing'];
 const settingSwitches = [...displaySwitches, 'alwaysOnTop', 'showSidecarDesktopControls', 'showSidecarContextCard',
   'showSidecarQuotaCard', 'checkUpdates', 'showBubble', 'quietBubbles', 'sfxEnabled'];
-const settingChoices = ['side', 'scale', 'contextRingMode', 'quotaSelection', 'language'];
+const settingChoices = ['side', 'scale', 'edgeInset', 'contextRingMode', 'quotaSelection', 'language'];
 let contextKey;
 let quoteTimer;
 let clearVisual;
@@ -551,6 +551,8 @@ $('update-dismiss').addEventListener('click', () => {
 function renderSettings(config) {
   for (const key of settingSwitches) $('pref-' + key).checked = config[key] === true;
   for (const key of settingChoices) $('pref-' + key).value = String(config[key] ?? '');
+  const edgeValue = $('pref-edgeInset-value');
+  if (edgeValue) edgeValue.textContent = (config.edgeInset ?? 0) + 'px';
   document.documentElement.dataset.desktopControls = String(config.showSidecarDesktopControls !== false);
   const active = data?.desktopPet?.active === true;
   const visible = active && displaySwitches.some(key => config[key]);
@@ -815,8 +817,14 @@ $('settings-button').addEventListener('click', () => {
 });
 for (const key of [...settingSwitches, ...settingChoices]) {
   const control = $('pref-' + key);
+  if (key === 'edgeInset') {
+    control.addEventListener('input', () => {
+      const edgeValue = $('pref-edgeInset-value');
+      if (edgeValue) edgeValue.textContent = control.value + 'px';
+    });
+  }
   control.addEventListener('change', () => {
-    const value = settingSwitches.includes(key) ? control.checked : key === 'scale' ? Number(control.value) : control.value;
+    const value = settingSwitches.includes(key) ? control.checked : key === 'scale' || key === 'edgeInset' ? Number(control.value) : control.value;
     if (key === 'sfxEnabled' && value) void sound.unlock();
     void update('/api/presentation', { key, value }).then(() => {
       if (data?.display) renderSettings(data.display);

@@ -2619,7 +2619,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
     language: 'zh', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
     side: 'right', scale: 1.2, quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false,
-    checkUpdates: true, autoMode: true, pinned: null, revision: 1
+    checkUpdates: true, autoMode: true, edgeInset: 0, pinned: null, revision: 1
   });
   assert.equal(readPresentation(oldPresentation).showPet, false);
   writeJson(oldPresentation, { language: 'en' });
@@ -4267,4 +4267,22 @@ test('sidecar update routes keep checks anonymous, respect the persisted switch,
       AbortSignal.timeout = delay => { timeoutMs = delay; return originalTimeout(delay); };
     `
   });
+});
+
+test('edgeInset defaults to 0, validates 0..96 integers, shifts edges, and has ja/zh translations', ctx => {
+  const { runtime } = bridge(ctx);
+  const configPath = join(runtime, 'unified-config.json');
+  assert.equal(readUnifiedConfig(configPath).edgeInset, 0);
+  assert.equal(setUnifiedConfig({ edgeInset: -1 }, configPath), false);
+  assert.equal(setUnifiedConfig({ edgeInset: 97 }, configPath), false);
+  assert.equal(setUnifiedConfig({ edgeInset: 12.5 }, configPath), false);
+  assert.equal(setUnifiedConfig({ edgeInset: 64 }, configPath), true);
+  assert.equal(readUnifiedConfig(configPath).edgeInset, 64);
+
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  const base = placeDesktopWindow({ x: 2000, y: 500 }, area, { side: 'left', scale: 1, showPet: true, showQuotaRing: true, showContextRing: true, edgeInset: 0 });
+  const inset = placeDesktopWindow({ x: 2000, y: 500 }, area, { side: 'left', scale: 1, showPet: true, showQuotaRing: true, showContextRing: true, edgeInset: 64 });
+  assert.equal(inset.x - base.x, 64);
+  assert.equal(translate('ja', 'Edge Inset'), '画面端の余白詰め');
+  assert.equal(translate('zh', 'Edge Inset'), '贴边缩进');
 });

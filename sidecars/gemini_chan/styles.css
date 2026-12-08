@@ -627,10 +627,13 @@ h1 span { color: var(--accent); }
 #settings label { display: flex; align-items: center; justify-content: space-between; min-height: 30px; gap: 4px 8px; }
 #settings :is(input, select) { accent-color: var(--accent); }
 #settings select { max-width: 55%; border: 1px solid var(--surface-line); border-radius: 5px; color: inherit; background: var(--surface); font: inherit; }
+#settings .range-control { display: flex; align-items: center; gap: 6px; max-width: 55%; }
+#settings .range-control input[type="range"] { width: 100%; min-width: 0; }
+#settings .range-control output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 #settings option { color: var(--ink); background: var(--surface); }
 #settings { container-type: inline-size; }
 @container (max-width: 300px) {
-  #settings label:has(select) { display: grid; grid-template-columns: minmax(0, 1fr); margin-block: 5px 7px; }
-  #settings select { width: 100%; min-width: 0; max-width: none; }
+  #settings label:has(select, .range-control) { display: grid; grid-template-columns: minmax(0, 1fr); margin-block: 5px 7px; }
+  #settings :is(select, .range-control) { width: 100%; min-width: 0; max-width: none; }
 }
 .menu-button:disabled { opacity: .55; }

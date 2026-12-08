@@ -209,6 +209,7 @@ async function start() {
         (!presentation.showBubble && !currentQuote?.interactive)) currentQuote = undefined;
     if (previous.showPet && !presentation.showPet) toy.select(null);
     if (previous.side !== presentation.side || previous.scale !== presentation.scale ||
+        previous.edgeInset !== presentation.edgeInset ||
         displayKeys.some(key => previous[key] !== presentation[key])) {
       settings.side = presentation.side;
       settings.scale = presentation.scale;

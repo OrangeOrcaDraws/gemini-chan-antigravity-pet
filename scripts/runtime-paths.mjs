@@ -101,7 +101,8 @@ const validators = {
   scale: value => desktopScales.includes(value),
   quotaSelection: isQuotaSelection,
   pinned: value => value === null || pinnableActions.has(value),
-  contextRingMode: value => value === 'percent' || value === 'tokens'
+  contextRingMode: value => value === 'percent' || value === 'tokens',
+  edgeInset: value => Number.isInteger(value) && value >= 0 && value <= 96
 };
 const lockWait = new Int32Array(new SharedArrayBuffer(4));
 
@@ -124,6 +125,7 @@ function normalizeConfig(data) {
     scale: validators.scale(data?.scale) ? data.scale : 1,
     quotaSelection: isQuotaSelection(data?.quotaSelection) ? data.quotaSelection : 'gemini:5h',
     contextRingMode: validators.contextRingMode(data?.contextRingMode) ? data.contextRingMode : 'percent',
+    edgeInset: validators.edgeInset(data?.edgeInset) ? data.edgeInset : 0,
     revision: Number.isSafeInteger(data?.revision) && data.revision > 0 ? data.revision : 1
   };
 }
