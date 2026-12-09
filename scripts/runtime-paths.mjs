@@ -108,7 +108,11 @@ const positions = Object.fromEntries(positionKeys.map(key => [key, null]));
 const ringDisplayModes = ['always', 'click', 'hidden'];
 const isRingDisplay = value => ringDisplayModes.includes(value);
 const allDesktopItems = (1 << displayKeys.length) - 1;
-const weeklyQuotaDefaults = JSON.parse(readFileSync(new URL('../unified-config.json', import.meta.url), 'utf8'));
+export const weeklyQuotaDefaults = {
+  weeklyQuotaSegmentMode: 'schedule',
+  weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0],
+  weeklyQuotaSegments: 7
+};
 const booleanDefaults = {
   showPet: true, showQuotaRing: true, showContextRing: true,
   sfxEnabled: false, showBubble: true, quietBubbles: true, alwaysOnTop: true, showDockIcon: false,

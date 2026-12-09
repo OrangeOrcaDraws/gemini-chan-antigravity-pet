@@ -19,7 +19,7 @@ import { clipTimeoutMs, createClipPlayback, createHookOneShots, createIdleCycle,
 import { resolveVideo } from '../sidecars/gemini_chan/video-assets.mjs';
 import { clearDesktopRecord, createDesktopController, electronArgs, electronExecutable, liveDesktopInstance, watchDesktopParent } from '../scripts/desktop-pet.mjs';
 import { desktopMask, desktopPositionKeys, desktopScales, displayKeys, readActiveConversation, readHookState, readJson, readPresentation, readUnifiedConfig,
-  reportVisibleConversation, resetDesktopPositions, resolveRuntimeDirectory, setPresentation, setUnifiedConfig, toggleDesktopMask, watchUnifiedConfig, withFileLock, writeJson } from '../scripts/runtime-paths.mjs';
+  reportVisibleConversation, resetDesktopPositions, resolveRuntimeDirectory, setPresentation, setUnifiedConfig, toggleDesktopMask, watchUnifiedConfig, weeklyQuotaDefaults, withFileLock, writeJson } from '../scripts/runtime-paths.mjs';
 import { actionLabel, contextTooltip, languages, normalizeLanguage, t as translate } from '../sidecars/gemini_chan/i18n.mjs';
 import { completionCue, createSoundPlayer, soundForAction } from '../sidecars/gemini_chan/sfx.mjs';
 import { createQuotePicker, mergeLocalizedQuotes, mergeQuotes } from '../sidecars/gemini_chan/quotes.mjs';
@@ -115,7 +115,7 @@ function runSidecarTest(t, script, { scopedHost = false, controlledClock = false
     // Startup can rewrite hooks.json on Windows. Run it against a fixture.
     pluginDir = join(runtime, 'plugin');
     mkdirSync(pluginDir);
-    for (const entry of ['assets', 'desktop', 'hooks.json', 'plugin.json', 'scripts', 'sidecars', 'unified-config.json']) {
+    for (const entry of ['assets', 'desktop', 'hooks.json', 'plugin.json', 'scripts', 'sidecars']) {
       cpSync(join(root, entry), join(pluginDir, entry), {
         recursive: true, filter: path => basename(path) !== 'node_modules'
       });
@@ -1478,7 +1478,7 @@ test('installer copies plugin and desktop sources without Electron dependencies'
   assert.equal(result.status, 0, result.stderr);
   const installed = join(runtime, '.gemini/config/plugins/gemini-chan');
   assert.ok(existsSync(join(installed, 'plugin.json')));
-  assert.deepEqual(readJson(join(installed, 'unified-config.json')), read('unified-config.json'));
+  assert.equal(existsSync(join(installed, 'unified-config.json')), false);
   assert.ok(existsSync(join(installed, 'assets/logo.png')));
   assert.ok(existsSync(join(installed, 'desktop/main.mjs')));
   assert.ok(existsSync(join(installed, 'scripts/context-engine.mjs')));
@@ -2840,7 +2840,7 @@ test('weekly quota config normalizes days and segments and migrates legacy setti
   t.after(() => rmSync(directory, { recursive: true }));
   const path = join(directory, 'unified-config.json');
   const legacy = { autoMode: true, pinned: null, characterPosition: null, revision: 8 };
-  const defaults = read('unified-config.json');
+  const defaults = weeklyQuotaDefaults;
   const expectConfig = (fields = {}) => {
     const config = readUnifiedConfig(path);
     const expected = { ...defaults, ...fields };
