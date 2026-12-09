@@ -1,0 +1,63 @@
+{
+  "name": "gemini-chan-ide",
+  "displayName": "Gemini-chan Sidebar for Antigravity IDE",
+  "description": "Native Antigravity IDE Sidebar Bridge for the Gemini-chan 2D companion — runs the unmodified Gemini-chan sidecar over zero-port Node IPC with 37 WebM animations, Model Quotas, Context (CTX), and Desktop Pet controls.",
+  "version": "1.2.1",
+  "publisher": "orangeorcadraws",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:geminiChanSidebar",
+    "onCommand:gemini-chan-ide.openPanel",
+    "onCommand:gemini-chan-ide.restartSidecar"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gemini-chan-container",
+          "title": "Gemini-chan",
+          "icon": "media/gemini-chan-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "gemini-chan-container": [
+        {
+          "type": "webview",
+          "id": "geminiChanSidebar",
+          "name": "Gemini-chan",
+          "icon": "media/gemini-chan-activity.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "gemini-chan-ide.openPanel",
+        "title": "Gemini-chan: Open Sidebar Panel",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "gemini-chan-ide.restartSidecar",
+        "title": "Gemini-chan: Reload Sidebar Runtime",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "gemini-chan-ide.restartSidecar",
+          "when": "view == geminiChanSidebar",
+          "group": "navigation"
+        }
+      ]
+    }
+  }
+}

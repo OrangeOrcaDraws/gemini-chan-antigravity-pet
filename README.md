@@ -78,6 +78,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 
 The scripts copy the native plugin to `~/.gemini/config/plugins/gemini-chan/` on macOS and Linux, or `%USERPROFILE%\.gemini\config\plugins\gemini-chan\` on Windows. To update, pull the latest changes and rerun the installer. Restart Antigravity after installing or updating.
 
+### 4. Antigravity IDE Sidebar Extension
+
+Because native `sidecar.json` auxiliary-pane views run in the standalone Antigravity desktop app, this repository also ships a lightweight VS Code WebviewView bridge (`ide/`) that embeds the full Gemini-chan sidebar directly inside **Antigravity IDE** over zero-port Node IPC.
+
+**macOS and Linux**
+
+```sh
+./scripts/install-ide.sh
+```
+
+**Windows PowerShell**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-ide.ps1
+```
+
+After the installer completes, press **Ctrl+Shift+P** (**⌘⇧P** on macOS) in Antigravity IDE, run **Developer: Reload Window**, and click the **✦ Gemini-chan** icon on the Activity Bar or bottom Status Bar.
+
+> **Windows animation tip:** If Gemini-chan renders statically without movement, Windows **Animation effects** may be turned off (`prefers-reduced-motion: reduce`). Open **Settings → General → Ignore Reduced Motion** in Gemini-chan's panel to enable full WebM playback.
+
 ### Update reminders
 
 Gemini-chan checks the public GitHub Releases API for a newer stable version. This read-only request uses zero credentials, and the shared local cache limits automatic checks to once every 24 hours. Use **Settings → Sidebar → Check for updates** to turn off automatic checks and hide the banner. **Check now** bypasses the cache, including when automatic checks are off.
