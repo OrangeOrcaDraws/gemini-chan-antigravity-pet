@@ -1,0 +1,5 @@
+{
+  "weeklyQuotaSegmentMode": "schedule",
+  "weeklyQuotaDays": [1, 2, 3, 4, 5, 6, 0],
+  "weeklyQuotaSegments": 7
+}

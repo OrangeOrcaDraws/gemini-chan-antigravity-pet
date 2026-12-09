@@ -73,7 +73,8 @@ export function resolveAgyExecutable({
     ].filter(Boolean)
     : isAbsolutePath(home, platform) ? [join(home, '.local', 'bin')] : [];
   const fallbacks = platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin']
-    : platform === 'linux' ? ['/usr/local/bin'] : [];
+    : platform === 'linux' ? ['/usr/local/bin']
+      : windows && isAbsolutePath(home, platform) ? [join(home, '.gemini', 'bin')] : [];
   for (const directory of new Set([...defaults, ...pathDirs, ...fallbacks])) {
     const candidate = join(directory, name);
     try {
