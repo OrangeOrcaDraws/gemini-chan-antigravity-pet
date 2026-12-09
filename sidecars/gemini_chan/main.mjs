@@ -11,8 +11,9 @@ import { createLogger } from '../../desktop/logger.mjs';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { findHostAppDataDir } from '../../scripts/context-engine.mjs';
 import {
-  countRunningHookSessions, customQuotesPath, hookStatePath, quotaRefreshPath, quotaSnapshotPath, isConversationId,
-  claimRoutineGreeting, desktopMask, desktopRuntimeDir, desktopToyPath, displayKeys, readActiveConversation, readContextSnapshot, readHookState, readUnifiedConfig, reportVisibleConversation,
+  claimAutoStartAttempt, claimRoutineGreeting, clearAutoStartDismissed, countRunningHookSessions, customQuotesPath, hookStatePath, quotaRefreshPath, quotaSnapshotPath,
+  isAutoStartDismissed, isConversationId, desktopMask, desktopRuntimeDir, desktopToyPath, displayKeys,
+  readActiveConversation, readContextSnapshot, readHookState, readUnifiedConfig, reportVisibleConversation,
   readJson, readRegularText, setUnifiedConfig, settingsPath, toggleDesktopMask, withFileLock, writeAtomic, writeContextSnapshot, writeJson
 } from '../../scripts/runtime-paths.mjs';
 import { createContextSource } from './context.mjs';
@@ -500,6 +501,9 @@ function saveShared(data, patch) {
   const config = readUnifiedConfig();
   if (displayKeys.some(key => Object.hasOwn(patch, key)) ||
       Object.hasOwn(patch, 'quotaRingDisplay') || Object.hasOwn(patch, 'contextRingDisplay')) {
+    if (desktopMask(config) !== 0) {
+      try { clearAutoStartDismissed(); } catch {}
+    }
     reconcileDesktop(config);
   }
   if (patch.checkUpdates === true) void updates.check();
@@ -534,7 +538,11 @@ app.api('/api/desktop-pet/toggle', data => {
   if (!saved) {
     return jsonResponse({ error: 'Could not save desktop visibility.' }, 409);
   }
-  reconcileDesktop(readUnifiedConfig());
+  const config = readUnifiedConfig();
+  if (desktopMask(config) !== 0) {
+    try { clearAutoStartDismissed(); } catch {}
+  }
+  reconcileDesktop(config);
   return snapshot(data, now, true, context || undefined);
 }, 'POST');
 app.api('/api/desktop-pet/side', data => saveShared(data, { side: data?.side }), 'POST');
@@ -614,6 +622,16 @@ app.api('/api/quota/refresh', async data => {
 let lastStopId = readJson(hookStatePath)?.lastStopEvent?.id;
 
 await app.run();
+if (process.env.GEMINI_CHAN_DISABLE_AUTOSTART !== '1') {
+  const initialConfig = readUnifiedConfig();
+  if (initialConfig.autoStartDesktop && desktopMask(initialConfig) !== 0 &&
+      desktopPet.status().available && !desktopPet.status().running && !isAutoStartDismissed() &&
+      // Share the single launch gate with the hook entry point so two
+      // simultaneous sessions cannot spawn a second Electron instance.
+      claimAutoStartAttempt()) {
+    reconcileDesktop(initialConfig);
+  }
+}
 watchFile(quotaRefreshPath, { interval: 1000, persistent: false }, current => {
   if (current.mtimeMs) void refreshQuota();
 });
