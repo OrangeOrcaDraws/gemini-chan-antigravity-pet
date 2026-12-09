@@ -1063,11 +1063,22 @@ test('auto-start launches desktop pet with Antigravity, respects dismissal and c
     const autoStartPath = join(runtime, 'desktop-autostart.json');
     const pidPath = join(runtime, 'desktop-pet.pid');
     let launches = 0;
-    const launcher = () => { launches++; return true; };
-    const options = { configPath, autoStartPath, pidPath, launcher, signal: () => {} };
+    let launchedHostPid;
+    const launcher = (_sibling, options) => { launches++; launchedHostPid = options.hostPid; return true; };
+    const hostPid = 4242;
+    const options = { configPath, autoStartPath, pidPath, launcher, signal: () => {}, hostPid };
+
+    // Auto-start is opt-in: an absent setting must never launch the pet.
+    writeJson(configPath, { showPet: true });
+    assert.equal(maybeAutoStartDesktop('SessionStart', 900_000, options), false);
+    assert.equal(launches, 0);
+    writeJson(configPath, { showPet: true, autoStartDesktop: true });
 
     assert.equal(maybeAutoStartDesktop('SessionStart', 1_000_000, options), true);
     assert.equal(launches, 1);
+    // The hook entry binds the pet to the Antigravity host PID so it exits
+    // when the host dies instead of becoming an orphan.
+    assert.equal(launchedHostPid, hostPid);
     assert.equal(maybeAutoStartDesktop('SessionStart', 1_000_001, options), false);
     assert.equal(launches, 1);
     assert.ok(readJson(autoStartPath).lastAttemptAt === 1_000_000);
@@ -2838,7 +2849,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
     language: 'zh', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
     side: 'right', scale: 1.2, skin: 'auto', quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false,
-    checkUpdates: true, autoMode: true, autoStartDesktop: true, pinned: null, revision: 1
+    checkUpdates: true, autoMode: true, autoStartDesktop: false, pinned: null, revision: 1
   });
   assert.equal(readPresentation(oldPresentation).showPet, false);
   writeJson(oldPresentation, { language: 'en' });

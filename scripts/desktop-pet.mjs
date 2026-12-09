@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { accessSync, constants, readFileSync, statSync, unlinkSync } from 'node:fs';
-import { isAbsolute, join, normalize } from 'node:path';
+import { accessSync, constants, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
+import { isAbsolute, join, normalize, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopLauncherPath, desktopPidPath, desktopQuitPath, desktopRuntimeDir, readJson, runtimeDataDirectory, writeJson } from './runtime-paths.mjs';
 
@@ -62,7 +62,12 @@ export function electronExecutable(directory, platform = process.platform) {
         !statSync(join(directory, 'package.json')).isFile()) return;
     const executable = join(electron, 'dist', name);
     if (!statSync(executable).isFile()) return;
-    accessSync(executable, platform === 'win32' ? constants.F_OK : constants.X_OK);
+    // Only launch the binary shipped inside this installation. Resolving the
+    // real path rejects a symlink that escapes into an arbitrary executable.
+    const packageDir = realpathSync(electron);
+    const binary = realpathSync(executable);
+    if (isAbsolute(relative(packageDir, binary)) || relative(packageDir, binary).startsWith('..')) return;
+    accessSync(binary, platform === 'win32' ? constants.F_OK : constants.X_OK);
     return executable;
   } catch {
     // Native-only installs and incomplete npm installs are normal.

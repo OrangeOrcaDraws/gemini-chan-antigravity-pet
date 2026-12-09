@@ -108,7 +108,7 @@ function nextState(payload, previous, now) {
 export function maybeAutoStartDesktop(event, now = Date.now(), {
   env = process.env, configPath, autoStartPath = desktopAutoStartPath, pidPath = desktopPidPath,
   sibling = fileURLToPath(new URL('../desktop/', import.meta.url)),
-  launcher = launchDesktopDetached, signal = process.kill, onError
+  launcher = launchDesktopDetached, signal = process.kill, onError, hostPid = process.ppid
 } = {}) {
   if (event !== 'SessionStart' && event !== 'PreInvocation') return false;
   if (env.GEMINI_CHAN_DISABLE_AUTOSTART === '1') return false;
@@ -119,8 +119,11 @@ export function maybeAutoStartDesktop(event, now = Date.now(), {
   if (event === 'SessionStart' && isAutoStartDismissed(autoStartPath, now, signal) &&
       now - (readJson(autoStartPath)?.dismissedAt ?? 0) <= 5000) return false;
   if (!claimAutoStartAttempt(autoStartPath, now)) return false;
+  // Bind the pet to the Antigravity host so its watchdog exits the Electron
+  // window if the host dies. The hook process is short-lived, so its own PID
+  // would be a poor parent; process.ppid is the invoking Antigravity process.
   return launcher(sibling, {
-    pidPath, signal,
+    pidPath, signal, hostPid,
     onError: onError ?? createLogger(join(dirname(desktopRuntimeDir), 'desktop.log'))
   });
 }
