@@ -5399,6 +5399,20 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
         this.handlers.set(scheme, handler);
       }
     };
+    // Overlay windows load in their own partitions, so main.mjs also registers
+    // the skin scheme per session. Mirror the shared handler table here.
+    export const session = {
+      partitions: new Map(),
+      fromPartition(name) {
+        if (!this.partitions.has(name)) {
+          this.partitions.set(name, {
+            name,
+            protocol: { handle: (scheme, handler) => protocol.handle(scheme, handler) }
+          });
+        }
+        return this.partitions.get(name);
+      }
+    };
     const handlers = new Map();
     export const ipcMain = Object.assign(new EventEmitter(), { handle: (name, handler) => handlers.set(name, handler) });
     const primary = { id: 1, scaleFactor: 1, workArea: { x: 0, y: 24, width: 1200, height: 800 } };

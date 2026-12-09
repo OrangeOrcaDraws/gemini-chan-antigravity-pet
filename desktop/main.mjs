@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, Tray, app, globalShortcut, ipcMain, nativeImage, protocol, screen } from 'electron';
+import { BrowserWindow, Menu, Tray, app, globalShortcut, ipcMain, nativeImage, protocol, screen, session } from 'electron';
 import { watchFile } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,7 +64,7 @@ async function start() {
     return;
   }
   const character = loadCharacter({ ...characterPack, skin: presentation.skin }, log);
-  protocol.handle('gemini-skin', request => {
+  const skinHandler = request => {
     const asset = request.method === 'GET' && character.staticRoutes.get(request.url);
     if (asset) {
       try {
@@ -77,7 +77,20 @@ async function start() {
       }
     }
     return new Response(null, { status: 404 });
-  });
+  };
+  protocol.handle('gemini-skin', skinHandler);
+  // Every overlay window loads in its own partition, and a scheme handler is
+  // registered per session. Without these the pet and ring windows reject each
+  // gemini-skin request, so skin videos never load and the renderer silently
+  // falls back to the default PNG frames.
+  for (const kind of ['character', 'quota', 'context', 'hub', 'stack']) {
+    try {
+      session.fromPartition('overlay-' + kind).protocol.handle('gemini-skin', skinHandler);
+    } catch (error) {
+      log('Could not register skin protocol for overlay session', kind, error);
+    }
+  }
+
   let assets = character;
   const source = createAntigravityAdapter(character);
   let actions = new Map(character.actions.map(action => [action.id, action]));
