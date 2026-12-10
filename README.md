@@ -12,6 +12,10 @@
 </p>
 
 <p align="center">
+  <strong>English</strong> · <a href="README.vi.md">Tiếng Việt</a>
+</p>
+
+<p align="center">
   She follows your builds, blushes when you pet her, and takes low quota personally.
 </p>
 
@@ -21,7 +25,7 @@
 
 ## Highlights
 
-- **Native sidebar + optional floating desktop pet.** Uses Antigravity’s official plugin format (`plugin.json`, six lifecycle hooks in `hooks.json`, and an auxiliary-pane sidecar), plus an optional always-on-top Electron desktop pet. Gemini-chan is an unofficial fan project.
+- **Native sidebar + Antigravity IDE bridge + optional floating desktop pet.** Uses Antigravity’s official plugin format (`plugin.json`, six lifecycle hooks in `hooks.json`, and an auxiliary-pane sidecar), ships a zero-port Node IPC sidebar extension (`ide/`) for **Antigravity IDE**, plus an optional always-on-top Electron desktop pet. Gemini-chan is an unofficial fan project.
 - **37 WebM animated states.** The sidebar and floating desktop pet share 37 bundled transparent VP9 WebM animations, with PNG frames as fallback.
 - **Live Model Quota & Context (CTX) dual rings.** Tracks your native Gemini and Claude/GPT weekly & 5-hour quotas alongside live per-conversation context usage (`used / limit` & cache hit rate) with zero token cost. Click any quota row in the sidebar to bind the desktop Quota ring, and click either desktop ring to toggle its detail card.
 - **Weekly quota segments and today’s floor.** In sidebar **Settings → General → Weekly quota segments**, choose **Weekly days**, **Custom segments**, or **Off**. Weekly days starts with all seven days selected. Toggle the days you use, and the bars and desktop Weekly ring will show one segment per selected day. The marker shows what to keep for the selected days still ahead. The reset day counts when the reset is at 6 a.m. or later in your local time. **Today** or **Over** appears when you are at least five percentage points from the floor. Custom segments lets you set 2–20 divisions.
@@ -130,7 +134,7 @@ node scripts/setup-desktop.mjs
 
 Both rings are 52 CSS pixels across at normal size. Each shows one main reading above a short localized label. Opening a detail card closes the other ring’s card.
 
-- **Quota Ring:** Click any weekly or 5-hour row in the sidebar's **Model Quotas** card (or pick a group and period under **Quota Ring** in the desktop menu) to bind the desktop ring. The sidecar reads quota for the account signed in to the Antigravity CLI via `agy usage --json`, with `agy -p /usage --output-format json` for older CLIs that reject the usage subcommand. Click the ring to open the model quota card and refresh. It also refreshes on startup, when a turn stops, on manual refresh, and every 15 minutes. If a refresh fails, the last successful reading stays visible for up to 20 minutes after it was fetched. The sidecar checks the [default CLI install location](https://antigravity.google/docs/cli/tutorial/) first, followed by absolute directories on its `PATH`.
+- **Quota Ring:** Click any weekly or 5-hour row in the sidebar's **Model Quotas** card (or pick a group and period under **Quota Ring** in the desktop menu) to bind the desktop ring. The sidecar reads quota for the account signed in to the Antigravity CLI via `agy usage --json`, with `agy -p /usage --output-format json` for older CLIs that reject the usage subcommand. Click the ring to open the model quota card and refresh. It also refreshes on startup, when a turn stops, on manual refresh, and every 15 minutes. If a refresh fails, the last successful reading stays visible for up to 20 minutes after it was fetched. The sidecar checks the [default CLI install location](https://antigravity.google/docs/cli/tutorial/) first, followed by absolute directories on its `PATH` (and `%USERPROFILE%\.gemini\bin` on Windows).
 - **Context (CTX) Ring:** The sidebar **Context** card shows the current model, category breakdown, cache hit rate, and capacity, with a **CTX** toggle for the desktop ring. Choose percentage or tokens as the main Context reading in **Settings**. Its detail card and tooltip show the token count and limit, percentage, cache hit rate, and four colored categories. CTX tracks the active sidebar conversation locally (including empty sessions at `0 / 512k`) and falls back to the latest local transcript until a sidebar reports one. Use **Settings → Sidebar** to hide either card or all desktop overlay controls independently.
 
 ### Interactions, Toys & Idle Rhythm
