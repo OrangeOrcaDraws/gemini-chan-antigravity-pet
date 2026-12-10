@@ -67,7 +67,12 @@ export function popupOverlayMenu(menu, window, onClose, platform = process.platf
 } = {}) {
   const focusOverlay = platform === 'win32' && !skipTaskbar;
   function close() {
-    if (focusOverlay && !window.isDestroyed()) window.setFocusable(false);
+    if (focusOverlay && !window.isDestroyed()) {
+      window.setFocusable(false);
+      // Windows の setFocusable(false) は内部で setSkipTaskbar(true) も行うため、
+      // そのままだとメニューを閉じた時点でタスクバーのアイコンが消える。
+      window.setSkipTaskbar(false);
+    }
     onClose();
   }
   try {

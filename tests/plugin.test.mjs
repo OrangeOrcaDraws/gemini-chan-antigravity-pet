@@ -5197,17 +5197,18 @@ test('each overlay receives its own input shape, even while another is dragged o
   assert.deepEqual(windows[2].ignored, [true, false]);
 });
 
-test('Windows overlay menus take focus and release it when the native popup dismisses', () => {
+test('Windows overlay menus take focus, release it and keep the taskbar icon when the native popup dismisses', () => {
   const calls = [];
   let dismiss;
   const window = {
-    isDestroyed: () => false, setFocusable: value => calls.push(value), focus: () => calls.push('focus')
+    isDestroyed: () => false, setFocusable: value => calls.push(value), focus: () => calls.push('focus'),
+    setSkipTaskbar: value => calls.push(['skipTaskbar', value])
   };
   const menu = { popup(options) { assert.equal(options.window, window); dismiss = options.callback; } };
   popupOverlayMenu(menu, window, () => calls.push('closed'), 'win32');
   assert.deepEqual(calls, [true, 'focus']);
   dismiss();
-  assert.deepEqual(calls, [true, 'focus', false, 'closed']);
+  assert.deepEqual(calls, [true, 'focus', false, ['skipTaskbar', false], 'closed']);
   popupOverlayMenu(menu, window, () => calls.push('closed'), 'darwin');
   dismiss();
   assert.deepEqual(calls.slice(-2), ['closed', 'closed']);
