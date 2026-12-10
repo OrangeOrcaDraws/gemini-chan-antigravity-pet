@@ -63,15 +63,20 @@ export function createOverlayInput(window, inputShape) {
 
 // The tray can own the popup without focusing the taskbar-hidden overlay.
 export function popupOverlayMenu(menu, window, onClose, platform = process.platform, {
-  tray, position, skipTaskbar = false
+  tray, position, showTaskbarIcon = () => true
 } = {}) {
+  const skipTaskbar = platform === 'win32' && !showTaskbarIcon();
   const focusOverlay = platform === 'win32' && !skipTaskbar;
   function close() {
-    if (focusOverlay && !window.isDestroyed()) window.setFocusable(false);
+    if (focusOverlay && !window.isDestroyed()) {
+      window.setFocusable(false);
+      // On Windows, setFocusable(false) also hides the taskbar icon.
+      if (showTaskbarIcon()) window.setSkipTaskbar(false);
+    }
     onClose();
   }
   try {
-    if (platform === 'win32' && skipTaskbar && tray) {
+    if (skipTaskbar && tray) {
       tray.popUpContextMenu(menu, position);
       close();
       return;

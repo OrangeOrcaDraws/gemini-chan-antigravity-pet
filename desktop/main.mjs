@@ -64,20 +64,6 @@ async function start() {
     return;
   }
   const character = loadCharacter({ ...characterPack, skin: presentation.skin }, log);
-  protocol.handle('gemini-skin', request => {
-    const asset = request.method === 'GET' && character.staticRoutes.get(request.url);
-    if (asset) {
-      try {
-        return new Response(readSkinMedia(asset), { headers: {
-          'Content-Type': request.url.endsWith('.webm') ? 'video/webm' : 'image/png',
-          'Cache-Control': 'no-store'
-        } });
-      } catch {
-        // The allowlisted file may have changed since discovery.
-      }
-    }
-    return new Response(null, { status: 404 });
-  });
   let assets = character;
   const source = createAntigravityAdapter(character);
   let actions = new Map(character.actions.map(action => [action.id, action]));
@@ -191,6 +177,20 @@ async function start() {
 
   const pet = overlays.get('character');
   const { window, page } = pet;
+  page.session.protocol.handle('gemini-skin', request => {
+    const asset = request.method === 'GET' && assets.staticRoutes.get(request.url);
+    if (asset) {
+      try {
+        return new Response(readSkinMedia(asset), { headers: {
+          'Content-Type': request.url.endsWith('.webm') ? 'video/webm' : 'image/png',
+          'Cache-Control': 'no-store'
+        } });
+      } catch {
+        // The allowlisted file may have changed since discovery.
+      }
+    }
+    return new Response(null, { status: 404 });
+  });
 
   async function loadOverlay(overlay) {
     const ready = new Promise(resolve => { overlay.completeLoad = resolve; });
@@ -939,7 +939,7 @@ async function start() {
     contextMenu = buildMenu(kind);
     try {
       popupOverlayMenu(contextMenu, window, () => { contextMenu = undefined; }, process.platform, {
-        tray, position: screen.getCursorScreenPoint(), skipTaskbar: !presentation.showDockIcon
+        tray, position: screen.getCursorScreenPoint(), showTaskbarIcon: () => presentation.showDockIcon
       });
     }
     catch (error) { log('Could not open desktop menu', error); }

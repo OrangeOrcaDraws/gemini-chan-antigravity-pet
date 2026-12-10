@@ -19,7 +19,7 @@ import { clipTimeoutMs, createClipPlayback, createHookOneShots, createIdleCycle,
 import { resolveVideo } from '../sidecars/gemini_chan/video-assets.mjs';
 import { clearDesktopRecord, createDesktopController, electronArgs, electronExecutable, liveDesktopInstance, watchDesktopParent } from '../scripts/desktop-pet.mjs';
 import { desktopMask, desktopPositionKeys, desktopScales, displayKeys, readActiveConversation, readHookState, readJson, readPresentation, readUnifiedConfig,
-  reportVisibleConversation, resetDesktopPositions, resolveRuntimeDirectory, setPresentation, setUnifiedConfig, toggleDesktopMask, watchUnifiedConfig, withFileLock, writeJson } from '../scripts/runtime-paths.mjs';
+  reportVisibleConversation, resetDesktopPositions, resolveRuntimeDirectory, setPresentation, setUnifiedConfig, toggleDesktopMask, watchUnifiedConfig, weeklyQuotaDefaults, withFileLock, writeJson } from '../scripts/runtime-paths.mjs';
 import { actionLabel, contextTooltip, languages, normalizeLanguage, t as translate } from '../sidecars/gemini_chan/i18n.mjs';
 import { completionCue, createSoundPlayer, soundForAction } from '../sidecars/gemini_chan/sfx.mjs';
 import { createQuotePicker, mergeLocalizedQuotes, mergeQuotes } from '../sidecars/gemini_chan/quotes.mjs';
@@ -48,7 +48,7 @@ test('plugin metadata and sidecar entry point match the native schemas', () => {
   assert.equal(plugin.$schema, 'https://antigravity.google/schemas/v1/plugin.json');
   assert.equal(plugin.name, 'gemini-chan');
   assert.equal(plugin.displayName, 'Gemini-chan');
-  assert.equal(plugin.version, '1.2.1');
+  assert.equal(plugin.version, '1.2.2');
   assert.match(plugin.description, /English \/ 简体中文 \/ 繁體中文 \/ 日本語/);
   assert.equal(read('package.json').version, plugin.version);
   assert.equal(read('desktop/package.json').version, plugin.version);
@@ -115,7 +115,7 @@ function runSidecarTest(t, script, { scopedHost = false, controlledClock = false
     // Startup can rewrite hooks.json on Windows. Run it against a fixture.
     pluginDir = join(runtime, 'plugin');
     mkdirSync(pluginDir);
-    for (const entry of ['assets', 'desktop', 'hooks.json', 'plugin.json', 'scripts', 'sidecars', 'unified-config.json']) {
+    for (const entry of ['assets', 'desktop', 'hooks.json', 'plugin.json', 'scripts', 'sidecars']) {
       cpSync(join(root, entry), join(pluginDir, entry), {
         recursive: true, filter: path => basename(path) !== 'node_modules'
       });
@@ -1166,7 +1166,7 @@ test('desktop discovers WebM assets, keeps PNG fallback and validates configured
   const frame = join(framesDir, 'idle_01.png');
   copyFileSync(join(root, 'assets/states/idle_01.png'), frame);
   const actionsPath = join(runtime, 'actions.json');
-  const pack = { ...characterPack, framesDir, actionsPath, customQuotesPath: undefined };
+  const pack = { ...characterPack, framesDir, actionsPath, customQuotesPath: undefined, skin: 'default' };
   const idle = { id: 'idle', frames: ['idle_01.png'], frameMs: 450 };
   const load = (action, override) => {
     writeFileSync(actionsPath, JSON.stringify([action]));
@@ -1478,7 +1478,7 @@ test('installer copies plugin and desktop sources without Electron dependencies'
   assert.equal(result.status, 0, result.stderr);
   const installed = join(runtime, '.gemini/config/plugins/gemini-chan');
   assert.ok(existsSync(join(installed, 'plugin.json')));
-  assert.deepEqual(readJson(join(installed, 'unified-config.json')), read('unified-config.json'));
+  assert.equal(existsSync(join(installed, 'unified-config.json')), false);
   assert.ok(existsSync(join(installed, 'assets/logo.png')));
   assert.ok(existsSync(join(installed, 'desktop/main.mjs')));
   assert.ok(existsSync(join(installed, 'scripts/context-engine.mjs')));
@@ -2840,7 +2840,12 @@ test('weekly quota config normalizes days and segments and migrates legacy setti
   t.after(() => rmSync(directory, { recursive: true }));
   const path = join(directory, 'unified-config.json');
   const legacy = { autoMode: true, pinned: null, characterPosition: null, revision: 8 };
-  const defaults = read('unified-config.json');
+  const defaults = weeklyQuotaDefaults;
+  assert.deepEqual(defaults, {
+    weeklyQuotaSegmentMode: 'schedule',
+    weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0],
+    weeklyQuotaSegments: 7
+  });
   const expectConfig = (fields = {}) => {
     const config = readUnifiedConfig(path);
     const expected = { ...defaults, ...fields };
@@ -5197,26 +5202,37 @@ test('each overlay receives its own input shape, even while another is dragged o
   assert.deepEqual(windows[2].ignored, [true, false]);
 });
 
-test('Windows overlay menus take focus and release it when the native popup dismisses', () => {
+test('Windows overlay menus restore the taskbar icon only if it is still enabled on dismiss', () => {
   const calls = [];
   let dismiss;
   const window = {
-    isDestroyed: () => false, setFocusable: value => calls.push(value), focus: () => calls.push('focus')
+    isDestroyed: () => false, setFocusable: value => calls.push(value), focus: () => calls.push('focus'),
+    setSkipTaskbar: value => calls.push(['skipTaskbar', value])
   };
   const menu = { popup(options) { assert.equal(options.window, window); dismiss = options.callback; } };
-  popupOverlayMenu(menu, window, () => calls.push('closed'), 'win32');
+  let taskbarIcon = true;
+  const showTaskbarIcon = () => taskbarIcon;
+  const onClose = () => calls.push('closed');
+  popupOverlayMenu(menu, window, onClose, 'win32', { showTaskbarIcon });
   assert.deepEqual(calls, [true, 'focus']);
   dismiss();
+  assert.deepEqual(calls, [true, 'focus', false, ['skipTaskbar', false], 'closed']);
+  calls.length = 0;
+  popupOverlayMenu(menu, window, onClose, 'win32', { showTaskbarIcon });
+  assert.deepEqual(calls, [true, 'focus']);
+  taskbarIcon = false;
+  dismiss();
   assert.deepEqual(calls, [true, 'focus', false, 'closed']);
-  popupOverlayMenu(menu, window, () => calls.push('closed'), 'darwin');
+
+  popupOverlayMenu(menu, window, onClose, 'darwin');
   dismiss();
   assert.deepEqual(calls.slice(-2), ['closed', 'closed']);
 
   calls.length = 0;
   const position = { x: 25, y: 40 };
   const tray = { popUpContextMenu: (...args) => calls.push(args) };
-  popupOverlayMenu(menu, window, () => calls.push('closed'), 'win32', {
-    skipTaskbar: true, tray, position
+  popupOverlayMenu(menu, window, onClose, 'win32', {
+    showTaskbarIcon, tray, position
   });
   assert.deepEqual(calls, [[menu, position], 'closed']);
 });
@@ -5388,17 +5404,19 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
         this.emit('before-quit');
       }, exit(code) { process.exit(code); }
     });
-    export const protocol = {
+    const createProtocol = () => ({
       handlers: new Map(),
-      registerSchemesAsPrivileged(schemes) {
-        if (app.ready) throw new Error('Scheme registered after ready');
-        this.schemes = schemes;
-      },
       handle(scheme, handler) {
         if (!app.ready) throw new Error('Handler registered before ready');
         this.handlers.set(scheme, handler);
       }
-    };
+    });
+    export const protocol = Object.assign(createProtocol(), {
+      registerSchemesAsPrivileged(schemes) {
+        if (app.ready) throw new Error('Scheme registered after ready');
+        this.schemes = schemes;
+      }
+    });
     const handlers = new Map();
     export const ipcMain = Object.assign(new EventEmitter(), { handle: (name, handler) => handlers.set(name, handler) });
     const primary = { id: 1, scaleFactor: 1, workArea: { x: 0, y: 24, width: 1200, height: 800 } };
@@ -5422,7 +5440,8 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
         this.messages = new Map();
         this.webContents = Object.assign(new EventEmitter(), {
           isCrashed: () => Boolean(this.crashed), setWindowOpenHandler() {}, setZoomFactor: scale => { this.scale = scale; },
-          send: (name, value) => { this.messages.set(name, value); }, mainFrame: {}
+          send: (name, value) => { this.messages.set(name, value); }, mainFrame: {},
+          session: { protocol: createProtocol() }
         });
         this.event = { sender: this.webContents, senderFrame: this.webContents.mainFrame };
       }
@@ -5430,6 +5449,7 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
       invoke(name, ...args) { return handlers.get('pet:' + name)(this.event, ...args); }
       async loadFile() {
         this.loads++;
+        if (this.loads === 1) this.protocolsOnFirstLoad = new Set(this.webContents.session.protocol.handlers.keys());
         if (this.failLoads || this.loads <= this.startupFailures) throw new Error('mock navigation failure');
         this.crashed = false;
         this.invoke('init');
@@ -6190,7 +6210,13 @@ test('desktop serves only allowlisted skin media via the registered protocol and
     const { renameSync, truncateSync, writeFileSync } = await import('node:fs');
     const { skinPacksDir } = await import('./scripts/runtime-paths.mjs');
     assert.deepEqual(protocol.schemes, [{ scheme: 'gemini-skin', privileges: { standard: true, stream: true } }]);
-    const get = (url, method = 'GET') => protocol.handlers.get('gemini-skin')({ url, method });
+    assert.equal(protocol.handlers.has('gemini-skin'), false, 'default session');
+    assert.equal(quota.webContents.session.protocol.handlers.has('gemini-skin'), false, 'quota session');
+    assert.equal(context.webContents.session.protocol.handlers.has('gemini-skin'), false, 'context session');
+    assert.ok(cat.protocolsOnFirstLoad.has('gemini-skin'));
+    const handler = cat.webContents.session.protocol.handlers.get('gemini-skin');
+    assert.equal(typeof handler, 'function');
+    const get = (url, method = 'GET') => handler({ url, method });
     assert.equal(cat.invoke('init').activeSkinId, 'default');
     assert.equal(cat.invoke('init').actions.length, 37);
     assert.ok(setUnifiedConfig({ skin: 'night' }));
