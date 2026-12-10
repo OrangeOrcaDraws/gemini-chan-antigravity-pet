@@ -16,6 +16,7 @@ import { loadCharacter } from './character-loader.mjs';
 import { usesWindowShape } from './hit-test.mjs';
 import { createOverlayInput, popupOverlayMenu } from './overlay-input.mjs';
 import { connectX11InputShape } from './x11-input-shape.mjs';
+import { createTaskbarHost } from './taskbar-host.mjs';
 import { baseSize, desktopAnchorPoint, dockedRingPoint, petNearHorizontalEdge, placeDesktopWindow,
   placeRingPair, placeRingWindow, sidebarWidth, visibleDesktopElements } from './layout.mjs';
 import { createLogger } from './logger.mjs';
@@ -31,6 +32,7 @@ import { quotaEntries } from '../sidecars/gemini_chan/quota.mjs';
 const localFile = path => fileURLToPath(new URL(path, import.meta.url));
 const log = createLogger(join(dirname(unifiedConfigPath), 'desktop.log'));
 const mac = process.platform === 'darwin';
+const win = process.platform === 'win32';
 const x11 = process.platform === 'linux';
 const shapedInput = usesWindowShape(process.platform, process.env);
 const validScreenPoint = point => Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
@@ -136,6 +138,7 @@ async function start() {
   let quitTimer;
   let desktopPublished = false;
   let lastDockShow = -Infinity;
+  let taskbarHost;
   const instance = { pid: process.pid, startedAt: Date.now() };
   let exiting = false;
   const inputShape = shapedInput ? await connectX11InputShape() : null;
@@ -148,7 +151,7 @@ async function start() {
       ...baseSize, title: character.name, icon: character.logoPath,
       transparent: true, backgroundColor: '#00000000', frame: false, hasShadow: false,
       resizable: false, maximizable: false, fullscreenable: false,
-      focusable: false, thickFrame: false, skipTaskbar: !presentation.showDockIcon, show: false,
+      focusable: false, thickFrame: false, skipTaskbar: win || !presentation.showDockIcon, show: false,
       ...(mac && { type: 'panel', enableLargerThanScreen: true }),
       webPreferences: { preload: localFile('./preload.cjs'), partition: 'overlay-' + kind,
         sandbox: true, contextIsolation: true, nodeIntegration: false }
@@ -268,7 +271,26 @@ async function start() {
     for (const { window } of overlays.values()) if (!window.isDestroyed()) syncWindowLevel(window);
   }
 
+  function syncTaskbarHost(show) {
+    if (show && !exiting) {
+      taskbarHost ??= createTaskbarHost(BrowserWindow, {
+        title: character.name, icon: character.logoPath,
+        // タスクバーのボタンクリックでデスクトップペットの表示/非表示を切り替える。
+        onClick: toggleVisibility,
+        // タスクバーの「ウィンドウを閉じる」はアプリの終了として扱う。
+        onClose: () => app.quit()
+      });
+    } else {
+      taskbarHost?.destroy();
+      taskbarHost = undefined;
+    }
+  }
+
   async function syncDockVisibility(show) {
+    if (win) {
+      syncTaskbarHost(show);
+      return;
+    }
     if (!mac) {
       for (const { window } of overlays.values()) if (!window.isDestroyed()) window.setSkipTaskbar(!show);
       return;
@@ -939,7 +961,7 @@ async function start() {
     contextMenu = buildMenu(kind);
     try {
       popupOverlayMenu(contextMenu, window, () => { contextMenu = undefined; }, process.platform, {
-        tray, position: screen.getCursorScreenPoint(), skipTaskbar: !presentation.showDockIcon
+        tray, position: screen.getCursorScreenPoint(), skipTaskbar: win || !presentation.showDockIcon
       });
     }
     catch (error) { log('Could not open desktop menu', error); }
@@ -973,7 +995,12 @@ async function start() {
     if (overlayHidden) toggleVisibility();
     else syncVisibility();
   };
-  app.on('activate', restore);
+  app.on('activate', () => {
+    // macOS: Dock アイコンのクリックで表示/非表示を切り替える。
+    // 起動直後の activate で隠さないよう、一度表示されてからに限る。
+    if (mac && presentation.showDockIcon && desktopPublished) toggleVisibility();
+    else restore();
+  });
   app.on('second-instance', restore);
   const stopWatchdog = watchDesktopParent(process.env.GEMINI_CHAN_HOST_PID, () => app.quit());
   app.on('before-quit', () => {
@@ -982,6 +1009,8 @@ async function start() {
     clearInterval(updateTimer);
     clearInterval(inputTimer);
     clearTimeout(dockHideTimer);
+    taskbarHost?.destroy();
+    taskbarHost = undefined;
     clearInterval(heartbeatTimer);
     clearInterval(quitTimer);
     stopWatchdog?.();

@@ -36,6 +36,7 @@ import { bindRingPopover, contextRingReadout } from '../desktop/ring-popover.mjs
 import { characterHitRegions, desktopWindowSize, dockedRingPoint, petNearHorizontalEdge, placeDesktopWindow,
   placeRingWindow, positionForSideChange, ringRadius, ringReportPlacement, sidebarWidth, visibleDesktopElements } from '../desktop/layout.mjs';
 import { createOverlayInput, popupOverlayMenu } from '../desktop/overlay-input.mjs';
+import { createTaskbarHost } from '../desktop/taskbar-host.mjs';
 import { createLogger } from '../desktop/logger.mjs';
 import { formatQuotaAlert, formatQuotaReport, trackQuotaStep } from '../desktop/quota.mjs';
 import { bubbleRemaining, createQuoteThrottle, minDisplayMs } from '../desktop/quote-throttle.mjs';
@@ -4984,7 +4985,9 @@ test('showDockIcon hides macOS Dock by default, validates booleans, and wires Do
   assert.match(desktopMain, /app\.dock\?\.hide\(\)/);
   assert.match(desktopMain, /app\.dock\?\.show\(\)/);
   assert.match(desktopMain, /window\.setSkipTaskbar\(!show\)/);
-  assert.match(desktopMain, /skipTaskbar: !presentation\.showDockIcon/);
+  assert.match(desktopMain, /skipTaskbar: win \|\| !presentation\.showDockIcon/);
+  assert.match(desktopMain, /createTaskbarHost\(BrowserWindow/);
+  assert.match(desktopMain, /onClick: toggleVisibility/);
 
   for (const lang of Object.keys(languages)) {
     assert.ok(translate(lang, 'Show Dock Icon').length > 0);
@@ -5219,6 +5222,40 @@ test('Windows overlay menus take focus and release it when the native popup dism
     skipTaskbar: true, tray, position
   });
   assert.deepEqual(calls, [[menu, position], 'closed']);
+});
+
+test('Windows taskbar host stays minimized, toggles on click and quits on close', async () => {
+  const { EventEmitter } = await import('node:events');
+  const calls = [];
+  let created;
+  class MockWindow extends EventEmitter {
+    constructor(options) { super(); this.options = options; this.destroyed = false; created = this; }
+    minimize() { calls.push('minimize'); }
+    isDestroyed() { return this.destroyed; }
+    destroy() { this.destroyed = true; calls.push('destroy'); }
+  }
+  const host = createTaskbarHost(MockWindow, {
+    title: 'Gemini-chan', icon: 'logo.png', onClick: () => calls.push('toggle'), onClose: () => calls.push('quit')
+  });
+  assert.equal(created.options.skipTaskbar, false);
+  assert.equal(created.options.show, false);
+  assert.equal(created.options.opacity, 0);
+  assert.deepEqual(calls, ['minimize']);
+
+  created.emit('restore');
+  assert.deepEqual(calls, ['minimize', 'toggle']);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(calls, ['minimize', 'toggle', 'minimize']);
+
+  let prevented = false;
+  created.emit('close', { preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(calls.at(-1), 'quit');
+
+  host.destroy();
+  assert.equal(calls.at(-1), 'destroy');
+  created.emit('restore');
+  assert.equal(calls.at(-1), 'destroy');
 });
 
 test('desktop logger skips multiply linked files without appending or rotating', t => {
