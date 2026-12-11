@@ -159,6 +159,7 @@ function normalizeConfig(data) {
   const savedMask = data?.lastActiveDesktopMask;
   return {
     ...visibility,
+    autoMode: data?.pinned === 'low_quota' && data.autoMode === false ? true : visibility.autoMode,
     quotaRingDisplay: normalizeRingDisplay(data?.quotaRingDisplay, visibility.showQuotaRing),
     contextRingDisplay: normalizeRingDisplay(data?.contextRingDisplay, visibility.showContextRing),
     ...Object.fromEntries(positionKeys.map(key => [key, isPoint(data?.[key])

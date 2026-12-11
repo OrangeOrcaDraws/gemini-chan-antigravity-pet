@@ -168,7 +168,7 @@ Both rings are 52 CSS pixels across at normal size. Each shows one main reading 
 | `head_tilt_wait` | She tilts her head and listens while waiting. |
 | `quota_half` | She checks the star jar while the bound pool is at 20%–50% (inclusive). |
 
-The sidebar and desktop pet cycle through four related poses about every five seconds during sustained thinking, searching, reading, coding, or terminal work. Repeated calls in the same category keep the cycle going silently. Switching work categories gives the current pose at least 2.8 seconds on screen. After a tool error, Crunching has a single five-second recovery window, then the current work cycle resumes.
+The sidebar and desktop pet cycle through related poses about every five seconds during sustained thinking, searching, reading, coding, or terminal work. Repeated calls in the same category keep the cycle going silently. During automatic switches, an active pose finishes its current video loop before the latest pose takes over. Work can start immediately from plain idle, or after the current idle mini-action finishes. Errors, outfit changes, and manual interactions can switch the visual immediately. After a completion clip, the work rotation starts fresh. After a tool error, Crunching has a five-second recovery window before work resumes.
 
 When you take out the Feather Wand, move the cursor near Gemini-chan to get her attention, then bring it closer or flick it for a pounce and a bell chime when sound is enabled.
 

@@ -66,10 +66,11 @@ export function createAntigravityAdapter(character, {
     pickQuote: (id, ambient, language) => (pickers[language] ?? pickers.en)(id, ambient),
     interact() { activityAt = clock(); },
     finishOneShot: token => hookOneShots.finish(token),
+    coverPose() { schedulePose = createPoseScheduler(); },
     refreshQuotas() {
       writeJson(refreshFile, { id: randomUUID(), requestedAt: clock() });
     },
-    snapshot(ambientChatter, quotaSelection = 'gemini:5h', showContext = true) {
+    snapshot(ambientChatter, quotaSelection = 'gemini:5h', showContext = true, covered = false) {
       const now = clock();
       const foreground = readActiveConversation(activeConversationFile, undefined, now);
       const hook = readHookState(stateFile, activeConversationFile, now, foreground);
@@ -104,7 +105,8 @@ export function createAntigravityAdapter(character, {
       const recovering = isWorkRecovering(hook, now);
       if (work) lastWorkAt = now;
       return {
-        state, work, hasActiveWork: Boolean(hookWork || work), conversationId, pose: schedulePose(state, now, { work, recovering }),
+        state, work, hasActiveWork: Boolean(hookWork || work), conversationId,
+        pose: schedulePose(state, now, { work, recovering, covered }),
         hookOneShotToken: state === hookOneShot?.state ? hookOneShot.token : undefined,
         errorUntil: hook?.errorUntil, resetUntil: recent?.resetUntil, event: hook?.event, eventId: hook?.eventId, activityAt: lastActivity,
         turnId: hookWork ? hook.turnId : undefined,

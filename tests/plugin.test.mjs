@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { compareVersions, createUpdateChecker, updateCacheMs } from '../sidecars/gemini_chan/update-checker.mjs';
 import { runInNewContext } from 'node:vm';
 import { createLruCache } from '../scripts/lru-cache.mjs';
+import { createLoopBoundary } from '../scripts/loop-boundary.mjs';
 import { resolveCharacterAssets } from '../scripts/asset-resolver.mjs';
 import { contextReadouts, contextTokenCount, renderContextBreakdown } from '../scripts/context-display.mjs';
 import { createPoseScheduler, leasedWork, minPoseDwellMs, workLeaseMs, workPoseMs, workToIdleHoldMs } from '../scripts/pose-scheduler.mjs';
@@ -49,7 +50,7 @@ test('plugin metadata and sidecar entry point match the native schemas', () => {
   assert.equal(plugin.$schema, 'https://antigravity.google/schemas/v1/plugin.json');
   assert.equal(plugin.name, 'gemini-chan');
   assert.equal(plugin.displayName, 'Gemini-chan');
-  assert.equal(plugin.version, '1.2.3');
+  assert.equal(plugin.version, '1.2.4');
   assert.match(plugin.description, /English \/ 简体中文 \/ 繁體中文 \/ 日本語/);
   assert.equal(read('package.json').version, plugin.version);
   assert.equal(read('desktop/package.json').version, plugin.version);
@@ -421,7 +422,7 @@ test('alternating sidebar heartbeats keep each conversation notice stable until 
   `, { controlledClock: true });
 });
 
-test('sidecar status selects actions in both modes and restores Auto with its own button', async () => {
+test('sidecar status selects actions in both modes and restores Auto with its own button', async t => {
   const html = readFileSync(join(root, 'sidecars/gemini_chan/index.html'), 'utf8');
   assert.match(html, /<button id="mode"[^>]+popovertarget="actions"/);
   assert.match(html, /<button id="resume-auto"[^>]+hidden>/);
@@ -438,10 +439,12 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
       addEventListener(name, callback) { events.set(name, callback); },
       removeEventListener(name) { events.delete(name); },
       click() { return events.get('click')?.(); },
+      fire(name) { return events.get(name)?.(); },
       focus() {}, matches: () => false, setAttribute() {}, toggleAttribute() {}, removeAttribute() {},
       pause() {}, async play() {},
       append(...children) { this.children.push(...children); },
-      replaceChildren() {}, querySelectorAll: () => [], querySelector: element, cloneNode: element
+      replaceChildren(...children) { this.children = children; },
+      querySelectorAll: () => [], querySelector: element, cloneNode: element
     };
   }
   const dom = new Map();
@@ -463,7 +466,14 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
   const document = { ...element(), documentElement: { dataset: {} }, querySelector: () => panel, getElementById: get,
     createElement(tag) {
       const node = element();
-      if (tag === 'video') videos.push(node);
+      if (tag === 'video') {
+        node.paused = true;
+        node.duration = 5;
+        node.currentTime = 0;
+        node.pause = () => { node.paused = true; };
+        node.play = async () => { node.paused = false; };
+        videos.push(node);
+      }
       return node;
     }, hidden: false };
   const visibility = new EventTarget();
@@ -485,6 +495,7 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
   let uiTime = 0;
   let flushQuote;
   let quotePicks = 0;
+  const mediaMotion = { ...element(), matches: true };
   const fetch = async (path, options) => {
     requests.push(path);
     if (path === '/api/conversation/visible') reports.push(JSON.parse(options.body));
@@ -494,7 +505,7 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
       else snapshot.desktopPet.active = !snapshot.desktopPet.active;
     }
     if (path === '/api/actions') return Response.json({ actions: catalog, quoteBooks: { en: {} } });
-    if (path === '/assets/videos/coding.webm') return new Response('video');
+    if (path.startsWith('/assets/videos/')) return new Response('video');
     if (path === '/assets/states/idle_01.png') return new Response(null, { status: 404 });
     if (path === '/api/action') {
       const { action } = JSON.parse(options.body);
@@ -507,7 +518,7 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
   const browserScript = readFileSync(join(root, 'sidecars/gemini_chan/app.js'), 'utf8')
     .replace(/^import .+;$/gm, '');
   runInNewContext(browserScript, {
-    createLruCache,
+    createLruCache, createLoopBoundary,
     actionLabel, contextTooltip, normalizeLanguage, t: translate, createSoundPlayer,
     createQuotePicker: () => () => 'Picked ' + ++quotePicks,
     contextReadouts, contextTokenCount, renderContextBreakdown, bubbleRemaining, normalizeWeeklyQuotaDays,
@@ -526,7 +537,7 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
       observe(target) { assert.equal(target, panel); }
     },
     location, URLSearchParams, URL, Blob,
-    matchMedia: () => ({ ...element(), matches: true }),
+    matchMedia: () => mediaMotion,
     setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {}
   });
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -694,6 +705,66 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
   tick();
   await flush();
   assert.equal(get('quote-line').textContent, 'Headpat after restart');
+
+  await t.test('sidebar waits at the video boundary and applies higher priority actions immediately', async () => {
+    mediaMotion.matches = false;
+    snapshot.notice = null;
+    const showAction = async (id, extra = {}) => {
+      Object.assign(snapshot, { state: id, immediateAction: false, oneShotToken: undefined, ...extra,
+        action: { id, frames: [], video: '/assets/videos/' + id + '.webm' } });
+      tick();
+      await flush();
+    };
+    const finish = async video => {
+      video.ended = true;
+      video.fire('ended');
+      await flush();
+    };
+    const current = () => get('sprite').children[0];
+    videos.at(-1).fire('loadeddata');
+    const coding = current();
+    coding.currentTime = 2;
+    let count = videos.length;
+    await showAction('reading');
+    assert.equal(coding.loop, false);
+    assert.equal(videos.length, count);
+    await showAction('coding');
+    assert.equal(coding.loop, true);
+    assert.equal(videos.length, count);
+
+    await showAction('reading');
+    await showAction('idle');
+    assert.equal(current(), coding);
+    assert.equal(videos.length, count);
+    await finish(coding);
+    assert.equal(videos.length, ++count);
+    videos.at(-1).fire('loadeddata');
+    await showAction('coding');
+    assert.equal(videos.length, ++count, 'work starts immediately from idle');
+    videos.at(-1).fire('loadeddata');
+    await showAction('reading');
+    assert.equal(videos.length, count);
+    await finish(current());
+    assert.equal(videos.length, ++count);
+    assert.equal(requests.at(-1), '/assets/videos/reading.webm');
+    videos.at(-1).fire('loadeddata');
+
+    for (const [id, extra] of [['error', {}], ['petting', {}], ['sweat', { immediateAction: true }],
+      ['thinking', { immediateAction: true }]]) {
+      const work = current();
+      await showAction(id, extra);
+      assert.equal(work.loop, true, id);
+      assert.equal(videos.length, ++count, id);
+      await showAction('reading');
+      videos.at(-1).fire('loadeddata');
+      count++;
+    }
+
+    await showAction('idle');
+    assert.equal(videos.length, count);
+    await showAction('idle', { immediateAction: true });
+    assert.equal(videos.length, ++count, 'manual selection applies an already queued action');
+  });
 });
 
 test('all six lifecycle handlers use the documented flat and matcher formats', () => {
@@ -3272,32 +3343,32 @@ test('desktop recovers to search and rotates while fresh same-category hooks kee
   assert.equal(leasedWork({ ...retry, state: 'sweat', turnHadError: true }, now), 'searching');
 });
 
-test('pose gate commits the latest phase at 2.8s and suppresses brief idle gaps', () => {
-  assert.equal(minPoseDwellMs, 2800);
+test('pose gate commits the latest phase at five seconds and suppresses brief idle gaps', () => {
+  assert.equal(minPoseDwellMs, 5000);
   assert.equal(workToIdleHoldMs, 2200);
   const schedule = createPoseScheduler();
   assert.equal(schedule('coding', 0), 'coding');
   assert.equal(schedule('reading', 800), 'coding');
   assert.equal(schedule('wrench', 1600), 'coding');
-  assert.equal(schedule('searching', 2799), 'coding');
-  assert.equal(schedule('searching', 2800), 'searching');
-  assert.equal(schedule('idle', 3000), 'searching');
-  assert.equal(schedule('searching', 4900), 'searching');
-  assert.equal(schedule('idle', 5000), 'searching');
-  assert.equal(schedule('idle', 7199), 'searching');
-  assert.equal(schedule('idle', 7200), 'idle');
+  assert.equal(schedule('searching', 4999), 'coding');
+  assert.equal(schedule('searching', 5000), 'searching');
+  assert.equal(schedule('idle', 5100), 'searching');
+  assert.equal(schedule('searching', 5200), 'searching');
+  assert.equal(schedule('idle', 9500), 'searching');
+  assert.equal(schedule('idle', 11699), 'searching');
+  assert.equal(schedule('idle', 11700), 'idle');
 
-  assert.equal(schedule('coding', 7201), 'coding');
-  assert.equal(schedule('wrench', 7202), 'coding');
-  assert.equal(schedule('error', 7203), 'error');
-  assert.equal(schedule('sweat', 7204), 'sweat');
-  assert.equal(schedule('petting', 7205, { immediate: true }), 'petting');
-  assert.equal(schedule('coding', 7206), 'coding');
-  assert.equal(schedule('done', 7207), 'done');
-  assert.equal(schedule('reading', 7208), 'reading');
-  assert.equal(schedule('proud', 7209), 'proud');
-  assert.equal(schedule('reading', 7210), 'reading');
-  assert.equal(schedule('spin', 7211), 'spin');
+  assert.equal(schedule('coding', 11701), 'coding');
+  assert.equal(schedule('wrench', 11702), 'coding');
+  assert.equal(schedule('error', 11703), 'error');
+  assert.equal(schedule('sweat', 11704), 'sweat');
+  assert.equal(schedule('petting', 11705, { immediate: true }), 'petting');
+  assert.equal(schedule('coding', 11706), 'coding');
+  assert.equal(schedule('done', 11707), 'done');
+  assert.equal(schedule('reading', 11708), 'reading');
+  assert.equal(schedule('proud', 11709), 'proud');
+  assert.equal(schedule('reading', 11710), 'reading');
+  assert.equal(schedule('spin', 11711), 'spin');
 });
 
 test('desktop shares the 90s work lease and keeps logical work separate from silent rotation', t => {
@@ -3332,7 +3403,9 @@ test('desktop shares the 90s work lease and keeps logical work separate from sil
   now++;
   assert.equal(leasedWork(start, now), null);
   assert.equal(playback.resolve(get()), lastPose);
-  now += 2200;
+  now += minPoseDwellMs - 2;
+  assert.equal(playback.resolve(get()), lastPose);
+  now++;
   assert.equal(playback.resolve(get()), 'idle');
 });
 
@@ -3432,7 +3505,7 @@ test('sidebar rotates silently, gates rapid hooks and acknowledges welcome and m
     assert.equal(rotated.notice, null);
     tool('wrench', 'command');
     assert.equal(state().state, rotated.state);
-    globalThis.advanceClock += 2800;
+    globalThis.advanceClock += 5000;
     assert.equal(state().state, 'wrench');
     assert.equal(state().work, 'wrench');
     writeJson(hookStatePath, { event: 'Stop', state: 'spin', eventId: 'reward', updatedAt: Date.now(), until: Date.now() + 6000 });
@@ -3569,6 +3642,20 @@ test('desktop acknowledges only the current hook one-shot token', t => {
   assert.equal(resolve(), 'idle');
 });
 
+function mockVideoSlot() {
+  const classList = new Set();
+  classList.remove = id => classList.delete(id);
+  return {
+    classList, readyState: 0, duration: 5, currentTime: 0, paused: true,
+    pause() { this.paused = true; },
+    async play() { this.paused = false; },
+    removeAttribute() { this.src = ''; },
+    load() { this.currentSrc = ''; this.readyState = 0; this.ended = false; },
+    decode() { this.currentSrc = this.src; this.readyState = 2; this.currentTime = 0; this.onloadeddata(); },
+    end() { this.ended = this.paused = true; this.onended(); }
+  };
+}
+
 test('A/B video slots keep the old frame through the fade and apply action rates', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const character = loadCharacter({ ...characterPack, customQuotesPath: undefined });
@@ -3578,19 +3665,7 @@ test('A/B video slots keep the old frame through the fade and apply action rates
   }
   assert.equal(actionPlaybackRate(byId('idle')), 1);
   assert.equal(actionPlaybackRate({ playbackRate: -1 }), 1);
-  const media = () => {
-    const classList = new Set();
-    classList.remove = id => classList.delete(id);
-    return {
-      classList, readyState: 0, currentTime: 0, paused: true,
-      pause() { this.paused = true; },
-      async play() { this.paused = false; },
-      removeAttribute() { this.src = ''; },
-      load() { this.currentSrc = ''; this.readyState = 0; },
-      decode() { this.currentSrc = this.src; this.readyState = 2; this.onloadeddata(); }
-    };
-  };
-  const a = media(), b = media(), ended = [];
+  const a = mockVideoSlot(), b = mockVideoSlot(), ended = [];
   let fallback;
   const video = createVideoSlots([a, b], {
     showFallback: action => { fallback = action.id; }, hideFallback: () => { fallback = undefined; },
@@ -3641,7 +3716,7 @@ test('A/B video slots keep the old frame through the fade and apply action rates
   video.load(action('dangling'));
   b.decode();
   t.mock.timers.tick(70);
-  video.load(action('music'));
+  video.load(action('music'), undefined, false, true);
   a.decode();
   t.mock.timers.tick(70);
   assert.equal(a.src, 'music.webm');
@@ -3649,6 +3724,52 @@ test('A/B video slots keep the old frame through the fade and apply action rates
   assert.equal(b.src, 'dangling.webm');
   t.mock.timers.tick(70);
   assert.equal(b.src, '');
+});
+
+test('desktop switches at the loop boundary, retains only the latest target, and bypasses it for interruptions', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const a = mockVideoSlot(), b = mockVideoSlot();
+  const video = createVideoSlots([a, b], { showFallback() {}, hideFallback() {}, onEnded() {} });
+  const choose = (id, token, immediate) => video.load({ id, video: id + '.webm' }, token, false, immediate);
+  video.sync(true, true);
+  choose('coding');
+  a.decode();
+  a.currentTime = 2;
+  choose('reading');
+  assert.equal(a.loop, false);
+  assert.equal(b.src, undefined);
+  choose('coding');
+  assert.equal(a.loop, true);
+  choose('reading');
+  choose('idle');
+  assert.equal(b.src, undefined);
+  a.end();
+  assert.equal(b.src, 'idle.webm');
+  b.decode();
+  choose('thinking');
+  assert.equal(a.src, 'thinking.webm', 'work starts immediately from idle');
+  a.decode();
+  a.currentTime = 2;
+  choose('reading');
+  t.mock.timers.tick(4499);
+  assert.notEqual(b.src, 'reading.webm');
+  t.mock.timers.tick(1);
+  assert.equal(b.src, 'reading.webm', 'missing ended event uses the remaining-time deadline');
+  b.decode();
+  choose('coding');
+  assert.equal(b.loop, false);
+  video.sync(false, true);
+  assert.equal(a.src, 'coding.webm', 'hiding flushes the pending transition');
+  video.sync(true, true);
+  a.decode();
+  for (const [id, token, immediate] of [['error', 1], ['petting', 2], ['sweat', 3, true], ['thinking', undefined, true]]) {
+    choose(id, token, immediate);
+    assert.equal(a.loop, true, id);
+    assert.equal(b.src, id + '.webm');
+    b.decode();
+    choose('coding', undefined, true);
+    a.decode();
+  }
 });
 
 test('feather wand separates grip and tail inertia and classifies distance, flicks and cooldown', () => {
@@ -3987,6 +4108,56 @@ test('sidecar returns to idle at video end and keeps music and notes pinned in a
       assert.equal(state().oneShotToken, undefined);
     }
   `, { controlledClock: true });
+});
+
+test('sidebar keeps an ambient clip through work and starts the work clock after Done', t => {
+  runSidecarTest(t, `
+    const { hookStatePath } = await import('./scripts/runtime-paths.mjs');
+    const state = routes.get('GET /api/state');
+    const finish = token => routes.get('POST /api/action/finished')({ token });
+    const tick = ms => { now += ms; return state(); };
+    const work = (extra = {}) => writeJson(hookStatePath, {
+      state: 'coding', event: 'PreToolUse', eventId: 'edit:' + now, turnId: 'turn', updatedAt: now, ...extra
+    });
+    assert.equal(state().state, 'idle');
+    const ambient = tick(11_000);
+    assert.equal(ambient.ambientVideo, true);
+    tick(1000);
+    work({ recoveryUntil: now + 2000 });
+    assert.equal(state().oneShotToken, ambient.oneShotToken);
+    tick(1000);
+    work();
+    assert.equal(state().oneShotToken, ambient.oneShotToken);
+    tick(3000);
+    assert.equal(finish(ambient.oneShotToken).state, 'coding');
+
+    writeJson(hookStatePath, { state: 'done', event: 'Stop', eventId: 'finished',
+      updatedAt: now, until: now + 6000 });
+    const done = state();
+    assert.equal(done.state, 'done');
+    tick(500);
+    work();
+    assert.equal(state().oneShotToken, done.oneShotToken);
+    assert.equal(tick(4500).oneShotToken, done.oneShotToken);
+    assert.equal(finish(done.oneShotToken).state, 'coding');
+    assert.equal(tick(4999).state, 'coding');
+    assert.equal(tick(1).state, 'holo_desk');
+  `, { beforeImport: `
+    let now = new Date(2026, 11, 8, 15).getTime();
+    Date.now = () => now;
+  ` });
+});
+
+test('legacy Low Quota pin restores automatic actions', t => {
+  const { runtime } = bridge(t);
+  const path = join(runtime, 'unified-config.json');
+  writeJson(path, { autoMode: false, pinned: 'low_quota', characterPosition: null });
+  const { autoMode, pinned } = readUnifiedConfig(path);
+  assert.equal(autoMode, true);
+  assert.equal(pinned, null);
+  writeJson(path, { autoMode: false, pinned: 'coding', characterPosition: null });
+  assert.equal(readUnifiedConfig(path).autoMode, false);
+  assert.equal(readUnifiedConfig(path).pinned, 'coding');
 });
 
 test('compaction announces only increases within one conversation and uses localized CTX', () => {
@@ -4334,7 +4505,7 @@ test('sidebar renders desktop control and update preferences and wires their act
 
   const browserScript = readFileSync(join(root, 'sidecars/gemini_chan/app.js'), 'utf8').replace(/^import .+;$/gm, '');
   runInNewContext(browserScript, {
-    createLruCache,
+    createLruCache, createLoopBoundary,
     actionLabel, contextTooltip, normalizeLanguage, t: translate, createQuotePicker, createSoundPlayer, createQuoteThrottle,
     contextReadouts, contextTokenCount, renderContextBreakdown,
     normalizeWeeklyQuotaDays, normalizeWeeklyQuotaSegments, quotaMeterCopy, renderQuotaMeter,
@@ -5764,6 +5935,47 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.equal(readJson(join(runtime, 'desktop-pet.pid')), null, 'normal exit removes the published PID');
 }
+
+test('desktop keeps an ambient clip through work and starts the work clock after Done', t => {
+  runDesktopMain(t, { showPet: true }, `
+    const { hookStatePath } = await import('./scripts/runtime-paths.mjs');
+    const state = () => cat.invoke('init');
+    const finish = token => cat.send('one-shot-ended', token);
+    const tick = ms => { now += ms; return state(); };
+    const work = (extra = {}) => writeJson(hookStatePath, {
+      state: 'coding', event: 'PreToolUse', eventId: 'edit:' + now, turnId: 'turn', updatedAt: now, ...extra
+    });
+    assert.equal(state().action.id, 'idle');
+    const ambient = tick(11_000);
+    assert.ok(ambient.playbackToken);
+    assert.notEqual(ambient.action.id, 'idle');
+    tick(1000);
+    work({ recoveryUntil: now + 2000 });
+    assert.equal(state().playbackToken, ambient.playbackToken);
+    tick(1000);
+    work();
+    assert.equal(state().playbackToken, ambient.playbackToken);
+    tick(3000);
+    finish(ambient.playbackToken);
+    assert.equal(state().action.id, 'coding');
+
+    writeJson(hookStatePath, { state: 'done', event: 'Stop', eventId: 'finished',
+      updatedAt: now, until: now + 6000 });
+    const done = state();
+    assert.equal(done.action.id, 'done');
+    tick(500);
+    work();
+    assert.equal(state().playbackToken, done.playbackToken);
+    assert.equal(tick(4500).playbackToken, done.playbackToken);
+    finish(done.playbackToken);
+    assert.equal(state().action.id, 'coding');
+    assert.equal(tick(4999).action.id, 'coding');
+    assert.equal(tick(1).action.id, 'holo_desk');
+  `, {}, `
+    let now = new Date(2026, 11, 8, 15).getTime();
+    Date.now = () => now;
+  `);
+});
 
 test('feather gets cursor positions with native Wayland input in one-window and three-window modes', t => {
   runDesktopMain(t, { showQuotaRing: false, showContextRing: false }, `

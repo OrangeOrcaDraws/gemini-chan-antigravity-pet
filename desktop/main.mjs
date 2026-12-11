@@ -88,6 +88,7 @@ async function start() {
   let visibleConversation;
   const petPokes = createPetPokes();
   const clips = createClipPlayback();
+  let actionSelectionRevision = 0;
   const toy = createToyPlay();
   const sleepTaps = createSleepTaps();
   const trackCompaction = createCompactionTracker();
@@ -550,6 +551,7 @@ async function start() {
     }
     syncVisibility();
     if (previous.autoMode !== presentation.autoMode || previous.pinned !== presentation.pinned) {
+      actionSelectionRevision++;
       clips.cancel(Date.now());
       playback.setLocked(!presentation.autoMode);
       playback.select(presentation.autoMode ? null : presentation.pinned ?? source.idleAction);
@@ -574,6 +576,7 @@ async function start() {
         ![null, 'feather', 'yarn'].includes(request.kind) ||
         (request.kind && !presentation.showPet)) return;
     toy.select(request.kind);
+    if (request.kind && clips.active?.routineAmbient) clips.cancel(Date.now());
     playback.interrupt();
     source.interact();
   }
@@ -588,11 +591,11 @@ async function start() {
     }
     syncToy();
     const { showPet, showQuotaRing, showContextRing: showContext, language, sfxEnabled, contextRingMode, ignoreReducedMotion } = presentation;
-    // Desktop playback schedules its own idle actions while the adapter tracks work and quotas.
-    const snapshot = source.snapshot(false, quotaSelection, true);
     const now = Date.now();
     const routine = evaluateRoutine(new Date(now));
     clips.expire(now);
+    // Desktop playback schedules its own idle actions while the adapter tracks work and quotas.
+    const snapshot = source.snapshot(false, quotaSelection, true, Boolean(clips.active));
     const nextAssets = clips.active ? assets : character.assetsFor(presentation.skin, routine);
     if (assets !== nextAssets) {
       assets = nextAssets;
@@ -652,14 +655,14 @@ async function start() {
       candidate = { id: 'error', key: 'error:' + until, complete: () => { finishedError = until; } };
     } else if (canPlay && !error) {
       if (poke) {
-        candidate = { id: poke.id, key: poke.token, complete: () => petPokes.finish(poke.token) };
+        candidate = { id: poke.id, key: poke.token, interactive: true, complete: () => petPokes.finish(poke.token) };
       } else if (toyAction) {
         const token = toy.playbackToken;
-        candidate = { id: toyAction, key: token, complete: at => toy.finish(token, at) };
+        candidate = { id: toyAction, key: token, interactive: true, complete: at => toy.finish(token, at) };
       } else if (playback.oneShotToken !== undefined) {
         const token = playback.oneShotToken;
         const sleepEdge = token === playback.sleepEdgeToken;
-        candidate = { id: normal, key: token, sleepEdge,
+        candidate = { id: normal, key: token, sleepEdge, routineAmbient: token === playback.ambientToken,
           ambientVideo: token === playback.ambientVideoToken, complete: () => {
             if (!sleepEdge && !playback.finishOneShot(token)) source.finishOneShot(token);
           } };
@@ -673,15 +676,16 @@ async function start() {
         } };
       }
     }
+    const previousClip = clips.active;
     const clip = clips.resolve(candidate, now, {
-      interrupt: candidate?.id === 'error' && clips.active?.key !== candidate.key ||
+      interrupt: candidate?.id === 'error' && previousClip?.key !== candidate.key ||
         drag?.character && drag.moving ||
-        clips.active?.ambientVideo && (snapshot.hasActiveWork || snapshot.recovering || snapshot.hookOneShotToken ||
-          poke || normal === 'reset_hype') ||
-        clips.active?.sleepEdge && (snapshot.hasActiveWork || snapshot.recovering || playback.selected || settings.lockAction ||
-          snapshot.hookOneShotToken || poke || normal === 'reset_hype') ||
-        poke?.id === 'pout_turn' && (clips.active?.id === 'sweat' || isPetting(clips.active?.id))
+        candidate?.interactive && previousClip?.key !== candidate.key ||
+        previousClip?.routineAmbient && (settings.lockAction || normal === 'reset_hype') ||
+        previousClip?.sleepEdge && (snapshot.hasActiveWork || snapshot.recovering || playback.selected || settings.lockAction ||
+          snapshot.hookOneShotToken || normal === 'reset_hype')
     });
+    if (clip && clip !== previousClip) source.coverPose();
     const toyState = toyEligible && !clip ? 'idle' : 'busy';
     const id = dragAction(drag, clip?.id ?? (candidate?.id === normal ? 'idle' : normal));
     const normalAction = actions.get(id) ?? actions.get(source.idleAction) ?? assets.actions[0];
@@ -697,7 +701,7 @@ async function start() {
       fallbackFrame: assets.fallbackFrame, side: layoutSide, conversationId: visibleConversation, showBubble: settings.showBubble,
       showPet, showQuotaRing, language, sfxEnabled, ignoreReducedMotion, patCount, sleepyTapCount, compaction,
       quotaRingDisplay: presentation.quotaRingDisplay, contextRingDisplay: presentation.contextRingDisplay,
-      playbackToken: clip?.token,
+      playbackToken: clip?.token, immediateAction: clip?.interactive === true, actionSelectionRevision,
       quotaFraction: snapshot.primaryPool?.fraction,
       quotaResetTime: snapshot.primaryPool?.resetTime,
       quotaSelection,
@@ -762,6 +766,7 @@ async function start() {
   function selectToy(kind) {
     if (kind && !presentation.showPet) return;
     toy.select(kind);
+    if (kind && clips.active?.routineAmbient) clips.cancel(Date.now());
     playback.interrupt();
     source.interact();
     update();
@@ -772,6 +777,7 @@ async function start() {
       if (!setUnifiedConfig({ autoMode: id === null, pinned: id })) return;
     }
     clips.cancel(Date.now());
+    actionSelectionRevision++;
     petPokes.reset();
     playback.select(id, { oneShot: actions.get(id)?.oneShot });
     source.interact();

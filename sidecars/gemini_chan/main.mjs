@@ -331,7 +331,7 @@ function snapshot(data, now = Date.now(), announceEvents = true, context) {
   }
   const autoPose = schedulePose(state, now, {
     work: followTask && isWorking(state) ? work : null, immediate: !followTask,
-    recovering
+    recovering, covered: Boolean(clips.active)
   });
   if (manualOneShot?.until <= now || error) manualOneShot = undefined;
   if (error) petPokes.reset();
@@ -364,12 +364,14 @@ function snapshot(data, now = Date.now(), announceEvents = true, context) {
         complete: at => idleState.finish(autoPose, at, key) };
     }
   }
+  const previousClip = clips.active;
   const clip = clips.resolve(candidate, now, {
-    interrupt: candidate?.id === 'error' && clips.active?.key !== candidate.key ||
-      (clips.active?.routineAmbient || clips.active?.sleepEdge) &&
-        (work || recovering || hookOneShot?.token || !settings.autoMode || poke || manualOneShot || state === 'reset_hype') ||
-      poke?.id === 'pout_turn' && (clips.active?.id === 'sweat' || isPetting(clips.active?.id))
+    interrupt: candidate?.id === 'error' && previousClip?.key !== candidate.key ||
+      Boolean(poke && previousClip?.key !== poke.token) ||
+      previousClip?.routineAmbient && (!settings.autoMode || manualOneShot || state === 'reset_hype') ||
+      previousClip?.sleepEdge && (work || recovering || hookOneShot?.token || !settings.autoMode || manualOneShot || state === 'reset_hype')
   });
+  if (clip && clip !== previousClip) schedulePose(state, now, { covered: true });
   state = clip?.id ?? (candidate && candidate.id === autoPose ? 'idle' : autoPose);
   if (state !== 'sleeping') {
     sleepTaps.reset();
@@ -386,6 +388,7 @@ function snapshot(data, now = Date.now(), announceEvents = true, context) {
     context: context ?? contextFor(data, hook, now),
     oneShotToken: clip?.token,
     ambientVideo: clip?.ambientVideo === true,
+    immediateAction: Boolean(clip && poke && clip.key === poke.token),
     desktopPet: desktopStatus(),
     desktopSide: presentation.side,
     quotaSelection: presentation.quotaSelection,
@@ -461,7 +464,7 @@ function browserAppBundle() {
     try {
       const parts = ['i18n.mjs', 'quotes.mjs', 'sfx.mjs', 'quota.mjs', 'quota-format.mjs',
         '../../scripts/context-display.mjs',
-        '../../desktop/quote-throttle.mjs', '../../scripts/lru-cache.mjs', 'app.js']
+        '../../desktop/quote-throttle.mjs', '../../scripts/lru-cache.mjs', '../../scripts/loop-boundary.mjs', 'app.js']
         .map(file => strip(readFileSync(new URL('./' + file, import.meta.url), 'utf8')));
       const body = '(() => {\n"use strict";\n' + parts.join('\n') + '\n})();\n';
       return new Response(body, { contentType: mime['.js'], headers: noStore });
@@ -601,7 +604,7 @@ app.api('/api/action', data => {
       status: 400, contentType: mime['.json']
     });
   }
-  return { ...snapshot(data, interact()), sfxCue: soundForAction(action) };
+  return { ...snapshot(data, interact()), immediateAction: true, sfxCue: soundForAction(action) };
 });
 app.api('/api/settings', data => {
   const { autoMode, showQuota, showBubble, quietBubbles, sfxEnabled } = data ?? {};

@@ -1,4 +1,5 @@
 import { evaluateRoutine, pickRoutineAmbient } from '../scripts/routine.mjs';
+import { createLoopBoundary } from '../scripts/loop-boundary.mjs';
 import { clipTimeoutMs, createSleepEdges, oneShotMs, quietPeriod } from '../sidecars/gemini_chan/idle.mjs';
 
 const previewMs = 12_000;
@@ -59,6 +60,7 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
     get selected() { return preview?.id ?? settings.pinned ?? null; },
     get oneShotToken() { return preview?.token ?? ambient?.token ?? sleepEdgeToken ?? hookToken; },
     get sleepEdgeToken() { return sleepEdgeToken; },
+    get ambientToken() { return ambient?.token; },
     get ambientVideoToken() { return ambient?.video ? ambient.token : undefined; },
     select(id, { oneShot = false } = {}) {
       clearAmbient();
@@ -148,12 +150,13 @@ export function createVideoSlots(slots, { showFallback, hideFallback, onEnded })
   let visible = false;
   let animate = false;
   let requested;
+  const loopBoundary = createLoopBoundary(({ action, token }) => load(action, token));
 
   function release(slot) {
     if (!slot) return;
     clearTimeout(slot.timeout);
     const { element } = slot;
-    element.onloadeddata = element.onerror = element.onended = null;
+    element.onloadeddata = element.onerror = element.onpause = element.onended = null;
     element.classList.remove('current');
     element.pause();
     element.removeAttribute('src');
@@ -167,6 +170,7 @@ export function createVideoSlots(slots, { showFallback, hideFallback, onEnded })
   }
 
   function fallback(slot) {
+    if (loopBoundary.finish(slot.element)) return;
     if (pending === slot) {
       showFallback(slot.action, slot.token);
       release(pending);
@@ -228,42 +232,54 @@ export function createVideoSlots(slots, { showFallback, hideFallback, onEnded })
     }
   }
 
+  function load(action, token) {
+    if (token !== undefined && action.oneShot !== true) action = { ...action, oneShot: true };
+    release(pending);
+    releaseRetiring();
+    pending = undefined;
+    if (!action.video) {
+      showFallback(action, token);
+      release(front);
+      front = undefined;
+      return;
+    }
+    if (!front) showFallback(action);
+    const element = slots.find(element => element !== front?.element);
+    const slot = { element, action, token };
+    pending = slot;
+    element.loop = action.oneShot !== true;
+    element.playbackRate = actionPlaybackRate(action);
+    element.defaultPlaybackRate = element.playbackRate;
+    element.onloadeddata = () => commit(slot);
+    element.onerror = () => fallback(slot);
+    element.onpause = () => {
+      if (element.paused && !element.ended) loopBoundary.finish(element);
+    };
+    element.onended = () => {
+      if (front !== slot || !element.ended) return;
+      if (loopBoundary.finish(element)) return;
+      if (!pending && token !== undefined && !slot.finished) {
+        slot.finished = true;
+        onEnded(token);
+      }
+    };
+    element.src = action.video;
+    sync();
+  }
+
   return {
     get hasVideo() { return !!front; },
-    load(action, token, refresh = false) {
-      if (!refresh && requested?.id === action.id && requested.video === action.video && requested.token === token) return;
+    load(action, token, refresh = false, immediate = false) {
+      if (!refresh && !immediate && requested?.id === action.id && requested.video === action.video && requested.token === token) return;
       requested = { id: action.id, video: action.video, token };
-      if (token !== undefined && action.oneShot !== true) action = { ...action, oneShot: true };
-      release(pending);
-      releaseRetiring();
-      pending = undefined;
-      if (!action.video) {
-        showFallback(action, token);
-        release(front);
-        front = undefined;
-        return;
-      }
-      if (!front) showFallback(action);
-      const element = slots.find(element => element !== front?.element);
-      const slot = { element, action, token };
-      pending = slot;
-      element.loop = action.oneShot !== true;
-      element.playbackRate = actionPlaybackRate(action);
-      element.defaultPlaybackRate = element.playbackRate;
-      element.onloadeddata = () => commit(slot);
-      element.onerror = () => fallback(slot);
-      element.onended = () => {
-        if (front === slot && !pending && token !== undefined && element.ended && !slot.finished) {
-          slot.finished = true;
-          onEnded(token);
-        }
-      };
-      element.src = action.video;
-      sync();
+      if (!loopBoundary.defer(front, { action, token }, {
+        moving: visible && animate && !pending, immediate: refresh || immediate
+      })) load(action, token);
     },
     sync(show, moving) {
       visible = show;
       animate = moving;
+      if (!visible || !animate) loopBoundary.finish();
       sync();
     }
   };

@@ -1,4 +1,5 @@
 import { createLruCache } from '../../scripts/lru-cache.mjs';
+import { createLoopBoundary } from '../../scripts/loop-boundary.mjs';
 import { actionLabel, normalizeLanguage, t } from './i18n.mjs';
 import { contextReadouts, contextTokenCount, renderContextBreakdown } from '../../scripts/context-display.mjs';
 import { bubbleRemaining, createQuoteThrottle } from '../../desktop/quote-throttle.mjs';
@@ -48,6 +49,8 @@ let contextKey;
 let quoteTimer;
 let clearVisual;
 let cancelVideoLoad;
+let frontVideo;
+const loopBoundary = createLoopBoundary(({ action, token }) => animate(action, token));
 let shownOneShot;
 let revision = 0;
 let pending = 0;
@@ -216,6 +219,7 @@ function animate(action, token) {
   let committed = false;
   let cancelled = false;
   let fallingBack = false;
+  let receiptSent = false;
   const deadline = setTimeout(useFrames, 4500);
 
   function dispose() {
@@ -224,6 +228,7 @@ function animate(action, token) {
     motion.removeEventListener('change', syncPlayback);
     document.removeEventListener('visibilitychange', syncPlayback);
     video.removeEventListener('error', useFrames);
+    if (frontVideo?.element === video) frontVideo = undefined;
     video.pause();
     video.removeAttribute('src');
     if (url) URL.revokeObjectURL(url);
@@ -232,9 +237,13 @@ function animate(action, token) {
 
   function useFrames() {
     if (cancelled || fallingBack || ownRevision !== revision) return;
+    if (loopBoundary.finish(video)) return;
     fallingBack = true;
     if (!committed) dispose();
-    else video.removeEventListener('error', useFrames);
+    else {
+      frontVideo = undefined;
+      video.removeEventListener('error', useFrames);
+    }
     cancelVideoLoad = undefined;
     fallback();
   }
@@ -243,6 +252,7 @@ function animate(action, token) {
     if (!url) return;
     video.autoplay = !motion.matches && !document.hidden;
     if (motion.matches || document.hidden) {
+      loopBoundary.finish(video);
       video.pause();
       if (motion.matches && token === undefined && video.readyState > 0) video.currentTime = 0;
     } else if (!video.ended) {
@@ -259,14 +269,23 @@ function animate(action, token) {
     clearTimeout(deadline);
     syncPlayback();
     swapVisual([video], dispose, true);
+    frontVideo = { element: video, action, token };
   }
 
   video.addEventListener('loadeddata', commit, { once: true });
   video.addEventListener('playing', commit, { once: true });
   video.addEventListener('error', useFrames);
+  video.addEventListener('pause', () => {
+    if (video.paused && !video.ended) loopBoundary.finish(video);
+  });
   video.addEventListener('ended', () => {
-    if (!cancelled && !fallingBack && token !== undefined && ownRevision === revision) void update('/api/action/finished', { token });
-  }, { once: true });
+    if (cancelled || fallingBack || ownRevision !== revision) return;
+    if (loopBoundary.finish(video)) return;
+    if (token !== undefined && !receiptSent) {
+      receiptSent = true;
+      void update('/api/action/finished', { token });
+    }
+  });
   motion.addEventListener('change', syncPlayback);
   document.addEventListener('visibilitychange', syncPlayback);
 
@@ -428,6 +447,8 @@ function render(snapshot) {
   }
   const action = snapshot.action ?? actions.get(state) ?? actions.get('idle');
   const changed = skinChanged || shown !== action?.id || shownOneShot !== snapshot.oneShotToken;
+  const immediate = skinChanged || snapshot.immediateAction ||
+    previous?.settings.autoMode !== settings.autoMode || !settings.autoMode;
   const streamChanged = previous?.noticeStream !== snapshot.noticeStream;
   if (streamChanged) noticeSeen = 0;
   if (streamChanged || previous?.conversationId !== snapshot.conversationId || !settings.showBubble) quotes.discardPending();
@@ -436,8 +457,11 @@ function render(snapshot) {
   if (action && changed) {
     shown = action.id;
     shownOneShot = snapshot.oneShotToken;
-    animate(snapshot.ambientVideo ? { ...action, playbackRate: 1 } : action, shownOneShot);
-  }
+    const target = { action: snapshot.ambientVideo ? { ...action, playbackRate: 1 } : action, token: shownOneShot };
+    if (!loopBoundary.defer(frontVideo, target, {
+      immediate, moving: !cancelVideoLoad && panelIsVisible() && !motion.matches
+    })) animate(target.action, target.token);
+  } else if (immediate || !panelIsVisible() || motion.matches) loopBoundary.finish();
   if (!document.hidden && snapshot.notice?.id > noticeSeen) {
     noticeSeen = snapshot.notice.id;
     if (settings.showBubble || snapshot.notice.interactive) quotes.offer(snapshot.notice);
@@ -717,7 +741,10 @@ function watchPanelVisibility() {
       (!tracksVisibility || entry.isVisible);
     if (visible === panelIntersects) return;
     panelIntersects = visible;
-    if (!visible) activation = undefined;
+    if (!visible) {
+      activation = undefined;
+      loopBoundary.finish();
+    }
     void poll();
   }, tracksVisibility ? { trackVisibility: true, delay: 100 } : {});
   observer.observe(panel);

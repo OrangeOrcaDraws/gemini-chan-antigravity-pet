@@ -570,9 +570,11 @@ function render(next) {
     refreshSkin = true;
   }
   const actionChanged = previous?.action.id !== next.action.id || previous.playbackToken !== next.playbackToken;
+  const selectionChanged = previous?.actionSelectionRevision !== next.actionSelectionRevision;
   const patted = previous && previous.patCount !== next.patCount;
-  if (next.showPet && (actionChanged || visibilityChanged || refreshSkin)) {
-    video.load(next.action, next.playbackToken, refreshSkin);
+  if (next.showPet && (actionChanged || visibilityChanged || refreshSkin || selectionChanged)) {
+    video.load(next.action, next.playbackToken, refreshSkin,
+      selectionChanged || next.immediateAction || document.hidden || motion.matches);
     refreshSkin = false;
   }
   if (visibilityChanged || motionChanged || next.overlayRestored) syncAnimation();
