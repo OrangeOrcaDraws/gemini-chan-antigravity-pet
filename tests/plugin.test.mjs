@@ -11,7 +11,7 @@ import { runInNewContext } from 'node:vm';
 import { createLruCache } from '../scripts/lru-cache.mjs';
 import { createLoopBoundary } from '../scripts/loop-boundary.mjs';
 import { resolveCharacterAssets } from '../scripts/asset-resolver.mjs';
-import { contextReadouts, contextTokenCount, renderContextBreakdown } from '../scripts/context-display.mjs';
+import { contextModelVisual, contextReadouts, contextTokenCount, modelAssetFiles, renderContextBreakdown } from '../scripts/context-display.mjs';
 import { createPoseScheduler, leasedWork, minPoseDwellMs, workLeaseMs, workPoseMs, workToIdleHoldMs } from '../scripts/pose-scheduler.mjs';
 import { createCompactionTracker, createContextEngine, findAppDataDirs } from '../scripts/context-engine.mjs';
 import { createContextReader, parseContext } from '../sidecars/gemini_chan/context.mjs';
@@ -521,7 +521,7 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
     createLruCache, createLoopBoundary,
     actionLabel, contextTooltip, normalizeLanguage, t: translate, createSoundPlayer,
     createQuotePicker: () => () => 'Picked ' + ++quotePicks,
-    contextReadouts, contextTokenCount, renderContextBreakdown, bubbleRemaining, normalizeWeeklyQuotaDays,
+    contextModelVisual, contextReadouts, contextTokenCount, renderContextBreakdown, bubbleRemaining, normalizeWeeklyQuotaDays,
     createQuoteThrottle: display => createQuoteThrottle(display, {
       now: () => uiTime,
       schedule(callback) { flushQuote = callback; return callback; },
@@ -2503,6 +2503,49 @@ test('Context maps Gemini 4 Neon and refreshes plugin skill counts after ten sec
   assert.equal(next.usedTokens, first.usedTokens);
 });
 
+test('context header maps all model families to their icon and color outline and serves every icon route', t => {
+  const cases = [
+    [{ model: 'gemini-4-neon-r', modelLabel: 'Gemini 4 Neon R' }, 'gemini-4-neon-r', '/assets/gemini_kr.png'],
+    [{ model: 'gemini-4-neon-high', modelLabel: 'Gemini 4 Neon High' }, 'neon', '/assets/gemini_neon.png'],
+    [{ model: 'gemini-4-argon-medium', modelLabel: 'Gemini 4 Argon Medium' }, 'argon', '/assets/gemini_argon.png'],
+    [{ model: 'gemini-pro-orchestrator-argon', modelLabel: 'Orchestrator (Argon)' }, 'argon', '/assets/gemini_argon.png'],
+    [{ model: 'gemini-4-carbon-high', modelLabel: 'Gemini 4 Carbon High' }, 'carbon', '/assets/gemin_carbon.png'],
+    [{ model: 'gemini-pro-orchestrator', modelLabel: 'Orchestrator (Carbon)' }, 'carbon', '/assets/gemin_carbon.png'],
+    [{ model: 'gemini-4-hydrogen-high', modelLabel: 'Gemini 4 Hydrogen High' }, 'hydrogen', '/assets/gemini_hrydogen.png'],
+    [{ model: 'gemini-3.1-pro', modelLabel: 'Gemini 3.1 Pro' }, 'gemini', '/assets/gemini_1024.png'],
+    [{ model: 'claude-opus-4-6', modelLabel: 'Claude Opus 4.6' }, 'claude', '/assets/cluade_1024.png'],
+    [{ model: 'gpt-oss-120b-medium', modelLabel: 'Gpt Oss 120b Medium' }, 'gpt', '/assets/gpt.png'],
+    [{ model: 'deepseek-r1', modelLabel: 'DeepSeek R1' }, 'ds', '/assets/ds.png'],
+    [{}, 'ds', '/assets/ds.png']
+  ];
+  for (const [ctx, expectedId, expectedIcon] of cases) {
+    const visual = contextModelVisual(ctx);
+    assert.equal(visual.id, expectedId);
+    assert.equal(visual.icon, expectedIcon);
+    assert.match(visual.ring, /^linear-gradient\(/);
+    assert.match(visual.glow, /^rgba\(/);
+  }
+
+  for (const file of modelAssetFiles) {
+    const assetPath = join(root, 'assets', file);
+    const bytes = readFileSync(assetPath);
+    assert.ok(bytes.length <= 30 * 1024, `${file} exceeds 30 KB (${bytes.length} bytes)`);
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${file} is a valid PNG`);
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    assert.ok(width <= 128 && height <= 128, `${file} dimensions ${width}x${height} exceed 128px`);
+  }
+
+  runSidecarTest(t, `
+    const { modelAssetFiles } = await import('./scripts/context-display.mjs');
+    for (const file of modelAssetFiles) {
+      const route = '/assets/' + file;
+      const response = routes.get('GET ' + route)();
+      assert.equal(response.status, 200, route);
+    }
+  `);
+});
+
 test('sidebar publishes an atomic Context summary and desktop uses it only while fresh and in scope', t => {
   runSidecarTest(t, `
     const { mkdirSync, writeFileSync } = await import('node:fs');
@@ -2861,7 +2904,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
     side: 'right', scale: 1.2, skin: 'auto', quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false,
     checkUpdates: true, autoMode: true, pinned: null, revision: 1,
-    weeklyQuotaSegmentMode: 'schedule', weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0], weeklyQuotaSegments: 7
+    weeklyQuotaSegmentMode: 'schedule', weeklyQuotaDays: [1, 2, 3, 4, 5], weeklyQuotaSegments: 7
   });
   assert.equal(readPresentation(oldPresentation).showPet, false);
   writeJson(oldPresentation, { language: 'en' });
@@ -2922,7 +2965,7 @@ test('weekly quota config normalizes days and segments and migrates legacy setti
   const defaults = weeklyQuotaDefaults;
   assert.deepEqual(defaults, {
     weeklyQuotaSegmentMode: 'schedule',
-    weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0],
+    weeklyQuotaDays: [1, 2, 3, 4, 5],
     weeklyQuotaSegments: 7
   });
   const expectConfig = (fields = {}) => {
@@ -4371,45 +4414,27 @@ test('sidebar renders desktop control and update preferences and wires their act
     return item;
   }
 
-  function makeQuotaTemplate() {
-    const button = node('button');
-    button.className = 'pool';
-    const top = node('span');
-    top.className = 'pool-top';
-    for (const cls of ['pool-period', 'pool-ring', 'pool-value']) {
-      const span = node('span');
-      span.className = cls;
-      top.append(span);
-    }
-    const track = node('span');
-    track.className = 'track';
-    const fill = node('span');
-    fill.className = 'fill';
-    track.append(fill);
-    const meter = node('span');
-    const guide = node('span');
-    guide.className = 'quota-guide';
-    meter.append(track, guide);
-    const meta = node('span');
-    meta.className = 'quota-meta';
-    for (const className of ['reset', 'quota-pace']) {
-      const span = node('span');
-      span.className = className;
-      meta.append(span);
-    }
-    button.append(top, meter, meta);
-    return { content: { firstElementChild: button } };
-  }
-
   const sprite = node('span');
   const placeholder = node('svg');
   placeholder.className = 'placeholder';
   sprite.append(placeholder);
-  const dom = new Map([['quota-row', makeQuotaTemplate()], ['sprite', sprite]]);
+  const dom = new Map([['sprite', sprite]]);
   const get = id => {
     if (!dom.has(id)) dom.set(id, node());
     return dom.get(id);
   };
+  const modeButtons = ['remain', 'used'].map(mode => {
+    const button = node('button');
+    button.dataset = { setMode: mode };
+    return button;
+  });
+  get('quota-mode-switcher').append(...modeButtons);
+  const topDayButtons = Array.from(html.matchAll(/data-quota-day="(\d)"/g), ([, day]) => {
+    const button = node('button');
+    button.dataset = { quotaDay: day };
+    return button;
+  });
+  get('quota-working-days').append(...topDayButtons);
   const dayButtons = Array.from(html.matchAll(/data-day="(\d)" data-short="(\w+)"/g), ([, day, short]) => {
     const button = node('button');
     button.dataset = { day, short };
@@ -4457,7 +4482,7 @@ test('sidebar renders desktop control and update preferences and wires their act
       showPet: true, showQuotaRing: true, showContextRing: true, alwaysOnTop: true,
       showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: true, checkUpdates: true,
       showBubble: true, quietBubbles: true, sfxEnabled: false,
-      weeklyQuotaSegmentMode: 'schedule', weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0], weeklyQuotaSegments: 7,
+      weeklyQuotaSegmentMode: 'schedule', weeklyQuotaDays: [1, 2, 3, 4, 5], weeklyQuotaSegments: 7,
       side: 'left', scale: 1, skin: 'auto', contextRingMode: 'percent', quotaSelection: 'gemini:5h', language: 'en'
     },
     desktopPet: { active: false, hint: 'Could not start the desktop pet. Try again.', setupCommand: 'node setup-desktop.mjs' },
@@ -4467,8 +4492,8 @@ test('sidebar renders desktop control and update preferences and wires their act
       groups: [{
         name: 'Gemini Models',
         rows: [
-          { id: 'gemini:weekly', period: 'Weekly limit', fraction: 0.9, percentage: '90%', countdown: 'Resets in 6d' },
-          { id: 'gemini:5h', period: '5h limit', fraction: 0.8, percentage: '80%', countdown: 'Resets in 4h' }
+          { id: 'gemini:weekly', period: 'Weekly limit', fraction: 0.9, resetTime, percentage: '90%', countdown: 'Resets in 6d' },
+          { id: 'gemini:5h', period: '5h limit', fraction: 0.8, resetTime, percentage: '80%', countdown: 'Resets in 4h' }
         ]
       }]
     }
@@ -4507,7 +4532,7 @@ test('sidebar renders desktop control and update preferences and wires their act
   runInNewContext(browserScript, {
     createLruCache, createLoopBoundary,
     actionLabel, contextTooltip, normalizeLanguage, t: translate, createQuotePicker, createSoundPlayer, createQuoteThrottle,
-    contextReadouts, contextTokenCount, renderContextBreakdown,
+    contextModelVisual, contextReadouts, contextTokenCount, renderContextBreakdown,
     normalizeWeeklyQuotaDays, normalizeWeeklyQuotaSegments, quotaMeterCopy, renderQuotaMeter,
     document, window: { fetch, sidecar: {}, addEventListener() {} }, performance,
     navigator: { clipboard: { async writeText(value) {
@@ -4535,44 +4560,46 @@ test('sidebar renders desktop control and update preferences and wires their act
   assert.deepEqual(presentations.at(-1), { key: 'skin', value: 'pajamas' });
   assert.equal(outfit.value, 'pajamas');
 
+  assert.doesNotMatch(html, /Density|Compact \/ Expanded|Bottom Status Bar|Pro-rate|Working Hours|quota-hours|mq-ring-dot|day-button/i);
+  assert.match(html, /<div id="quota-settings-drawer"[^>]*\binert\b/);
+  assert.deepEqual(topDayButtons.map(button => Number(button.dataset.quotaDay)), [0, 1, 2, 3, 4, 5, 6]);
+  const styles = readFileSync(join(root, 'sidecars/gemini_chan/styles.css'), 'utf8');
+  assert.match(styles, /:root:not\(\[data-theme="dark"\]\)\s+\.quota-card\s*\{/);
+  assert.match(styles, /:root\[data-theme="dark"\]\s+\.quota-card\s*\{/);
+  assert.match(styles, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.mq-icon-btn\.spinning\s+svg/);
+  assert.match(styles, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.mq-drawer-wrap/);
+
   const toggle = get('pref-showSidecarDesktopControls');
   assert.equal(toggle.checked, true);
   assert.equal(document.documentElement.dataset.desktopControls, 'true');
-  let rows = get('pools').children[0].children.slice(1);
-  assert.equal(rows[0].tagName, 'BUTTON');
-  assert.notEqual(rows[0].querySelector('.pool-ring'), null);
-  assert.equal(rows[1].getAttribute('aria-pressed'), 'true');
-  rows[0].click();
+  let card = get('pools').children[0];
+  let weeklyBtn = card.querySelector('.mq-track-btn');
+  let miniBtn = card.querySelector('.mq-mini-group');
+  assert.equal(weeklyBtn.tagName, 'DIV');
+  assert.equal(miniBtn.tagName, 'DIV');
+  assert.equal(miniBtn.querySelector('.mq-ring-dot'), null);
+  assert.equal(weeklyBtn.getAttribute('aria-pressed'), null);
+  assert.equal(miniBtn.getAttribute('aria-pressed'), null);
+  miniBtn.click();
+  weeklyBtn.click();
   await flush();
-  assert.deepEqual(selections, ['gemini:weekly']);
-  assert.equal(rows[0].getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(selections, []);
 
-  // Uncheck #pref-showSidecarDesktopControls via its change listener -> POST /api/presentation
+  // Toggle #pref-showSidecarDesktopControls still updates dataset without making quota bars interactive
   toggle.checked = false;
   toggle.dispatch('change');
   await flush();
   assert.deepEqual(presentations.at(-1), { key: 'showSidecarDesktopControls', value: false });
   assert.equal(document.documentElement.dataset.desktopControls, 'false');
-  rows = get('pools').children[0].children.slice(1);
-  assert.equal(rows[0].tagName, 'DIV');
-  assert.equal(rows[0].getAttribute('aria-pressed'), null);
-  assert.equal(rows[0].querySelector('.pool-ring'), null);
-  rows[1].click();
-  await flush();
-  assert.deepEqual(selections, ['gemini:weekly']);
+  card = get('pools').children[0];
+  assert.equal(card.querySelector('.mq-track-btn').tagName, 'DIV');
+  assert.equal(card.querySelector('.mq-mini-group').tagName, 'DIV');
 
-  // Re-check #pref-showSidecarDesktopControls via its change listener -> restores interactive buttons
   toggle.checked = true;
   toggle.dispatch('change');
   await flush();
   assert.deepEqual(presentations.at(-1), { key: 'showSidecarDesktopControls', value: true });
   assert.equal(document.documentElement.dataset.desktopControls, 'true');
-  rows = get('pools').children[0].children.slice(1);
-  assert.equal(rows[1].tagName, 'BUTTON');
-  assert.notEqual(rows[1].querySelector('.pool-ring'), null);
-  rows[1].click();
-  await flush();
-  assert.deepEqual(selections, ['gemini:weekly', 'gemini:5h']);
 
   await t.test('a stalled quota response releases the mutation queue and refresh button', async () => {
     strandedQuota = new Promise(() => {});
@@ -4608,38 +4635,63 @@ test('sidebar renders desktop control and update preferences and wires their act
     assert.deepEqual(presentations.at(-1), { key: 'edgeInset', value: 48 });
   });
 
-  await t.test('weekly settings preserve number drafts, sync weekdays and never clear the last day', async () => {
+  await t.test('weekly settings preserve number drafts, sync weekdays, toggle Remain/Used, and never clear the last day', async () => {
     const input = get('pref-weeklyQuotaSegments');
     const mode = get('pref-weeklyQuotaSegmentMode');
     const days = get('pref-weeklyQuotaDays');
     const countRow = get('weekly-segment-count');
-    const [weekly, short] = get('pools').children[0].children.slice(1);
-    const guide = weekly.querySelector('.quota-guide');
-    const pace = weekly.querySelector('.quota-pace');
-    const track = weekly.querySelector('.track');
+    const providerCard = get('pools').children[0];
+    const heroBtn = providerCard.querySelector('.mq-hero-btn');
+    const heroNum = providerCard.querySelector('.mq-hero-num');
+    const heroUnit = providerCard.querySelector('.mq-hero-unit');
+    const trackUsed = providerCard.querySelector('.mq-track-used');
+    const trackRemain = providerCard.querySelector('.mq-track-remain');
+    const resetTick = providerCard.querySelector('.mq-reset-tick');
+    const pace = providerCard.querySelector('.mq-delta-pill');
+    const segLines = providerCard.querySelector('.mq-seg-lines');
+    const miniPct = providerCard.querySelector('.mq-mini-pct');
     assert.deepEqual(dayButtons.map(button => Number(button.dataset.day)), [1, 2, 3, 4, 5, 6, 0]);
     assert.equal(dayButtons.map(button => button.textContent).join(''), 'MTWTFSS');
     assert.equal(days.hidden, false);
     assert.equal(countRow.hidden, true);
-    assert.equal(guide.title, 'Today’s floor: keep 86% for 6 more days');
-    assert.equal(guide.hidden, false);
-    assert.equal(guide.style['--quota-expected'], 6 / 7 * 100 + '%');
+    assert.equal(topDayButtons.every(button => !button.disabled), true);
+    assert.equal(providerCard.querySelector('.mq-provider-name').textContent, 'Gemini Models');
+    assert.equal(providerCard.querySelector('.mq-now-marker').hidden, false);
+    assert.equal(providerCard.querySelector('.mq-now-pill').textContent, 'Now');
+    assert.equal(resetTick.hidden, false);
+    // Default mode is "used"; reset is Tue Dec 15 20:00 (20/24 inside 5th slot => 96.67%)
+    assert.equal(heroNum.textContent, '10%');
+    assert.equal(heroUnit.textContent, 'used');
+    assert.equal(miniPct.textContent, '20%');
+    assert.equal(resetTick.style.left, '96.67%');
+    assert.equal(trackUsed.style.width, '9.67%');
+    assert.equal(trackRemain.style.width, '87.00%');
     assert.equal(pace.hidden, false);
-    assert.equal(pace.textContent, 'Today +4%');
-    assert.equal(track.getAttribute('data-segmented'), '');
-    assert.equal(track.style['--quota-gap-half'], '1px');
-    assert.equal(short.querySelector('.track').getAttribute('data-segmented'), null);
+    assert.equal(pace.textContent, 'Today +10%');
+    assert.equal(segLines.hidden, false);
+    assert.equal(segLines.children.length, 5);
 
-    for (const button of dayButtons.slice(1)) button.click();
+    // Clicking hero % toggles globally between Used and Remain
+    heroBtn.click();
+    assert.equal(heroNum.textContent, '90%');
+    assert.equal(heroUnit.textContent, 'left');
+    assert.equal(miniPct.textContent, '80%');
+    assert.equal(resetTick.style.left, '3.33%');
+    assert.equal(trackUsed.style.width, '0%');
+    assert.equal(trackRemain.style.width, '87.00%');
+    modeButtons[1].click();
+    assert.equal(heroNum.textContent, '10%');
+    assert.equal(heroUnit.textContent, 'used');
+
+    for (const button of dayButtons.slice(1, 5)) button.click();
     assert.equal(dayButtons[0].getAttribute('aria-disabled'), 'true');
     dayButtons[0].click();
     await flush();
     assert.deepEqual(presentations.at(-1), { key: 'weeklyQuotaDays', value: [1] });
     assert.deepEqual(snapshot.display.weeklyQuotaDays, [1]);
-    assert.equal(track.getAttribute('data-segmented'), null);
-    assert.equal(guide.hidden, true);
+    assert.equal(segLines.hidden, true);
     assert.equal(pace.textContent, 'Over −10%');
-    dayButtons[6].click();
+    topDayButtons[0].click(); // Sunday in top bar
     await flush();
     assert.deepEqual(presentations.at(-1), { key: 'weeklyQuotaDays', value: [1, 0] });
 
@@ -4647,9 +4699,13 @@ test('sidebar renders desktop control and update preferences and wires their act
     mode.dispatch('change');
     assert.equal(days.hidden, true);
     assert.equal(countRow.hidden, false);
+    assert.equal(topDayButtons.every(button => button.disabled), true);
+    const daysBeforeBlockedClick = [...snapshot.display.weeklyQuotaDays];
+    topDayButtons[2].click();
+    await flush();
+    assert.deepEqual(snapshot.display.weeklyQuotaDays, daysBeforeBlockedClick);
     await flush();
     assert.equal(input.value, '7');
-    assert.equal(guide.hidden, true);
     input.value = '21.1';
     input.valueAsNumber = 21.1;
     input.dispatch('input');
@@ -4663,9 +4719,9 @@ test('sidebar renders desktop control and update preferences and wires their act
     assert.equal(presentations.length, count + 1);
     assert.deepEqual(presentations.at(-1), { key: 'weeklyQuotaSegments', value: 20 });
     assert.equal(input.value, '20');
-    assert.equal(track.style['--quota-gap-half'], '0.5px');
-    assert.equal(weekly.querySelector('.fill').style.width, '90%');
-    assert.equal(guide.hidden, true);
+    assert.equal(segLines.children.length, 20);
+    assert.equal(trackUsed.style.width, '10.00%');
+    assert.equal(trackRemain.style.width, '90.00%');
     assert.equal(pace.hidden, true);
 
     input.value = '';
@@ -4676,22 +4732,104 @@ test('sidebar renders desktop control and update preferences and wires their act
     await flush();
     assert.equal(prevented, true);
     assert.deepEqual(presentations.at(-1), { key: 'weeklyQuotaSegments', value: 7 });
-    assert.equal(guide.hidden, true);
     mode.value = 'off';
     mode.dispatch('change');
     assert.equal(countRow.hidden, true);
+    assert.equal(topDayButtons.every(button => button.disabled), true);
     await flush();
-    assert.equal(track.getAttribute('data-segmented'), null);
-    assert.equal(guide.hidden, true);
+    assert.equal(segLines.hidden, true);
     assert.equal(pace.hidden, true);
     mode.value = 'schedule';
     mode.dispatch('change');
     await flush();
     assert.equal(days.hidden, false);
     assert.equal(countRow.hidden, true);
-    assert.equal(track.getAttribute('data-segmented'), '');
-    assert.equal(guide.hidden, true);
+    assert.equal(topDayButtons.every(button => !button.disabled), true);
+    assert.equal(segLines.hidden, false);
     assert.equal(pace.hidden, false);
+
+    // Drawer inert toggling and Math.round reserve clamping
+    const drawer = get('quota-settings-drawer');
+    const drawerBtn = get('quota-settings-btn');
+    const reserveInput = get('quota-reserve');
+    const reserveValue = get('quota-reserve-value');
+    drawerBtn.click();
+    assert.equal(drawer.classList.contains('open'), true);
+    assert.equal(drawer.getAttribute('aria-hidden'), 'false');
+    assert.equal(drawer.inert, false);
+    assert.equal(drawerBtn.getAttribute('aria-expanded'), 'true');
+    reserveInput.value = '15.5';
+    reserveInput.dispatch('input');
+    assert.equal(reserveValue.textContent, '16%');
+    assert.equal(reserveInput.value, '16');
+    assert.equal(heroNum.textContent, '26%');
+    reserveInput.value = '45';
+    reserveInput.dispatch('input');
+    assert.equal(reserveValue.textContent, '30%');
+    assert.equal(reserveInput.value, '30');
+    reserveInput.value = '0';
+    reserveInput.dispatch('input');
+    assert.equal(reserveValue.textContent, '0%');
+    drawerBtn.click();
+    assert.equal(drawer.classList.contains('open'), false);
+    assert.equal(drawer.getAttribute('aria-hidden'), 'true');
+    assert.equal(drawer.inert, true);
+    assert.equal(drawerBtn.getAttribute('aria-expanded'), 'false');
+  });
+
+  await t.test('quota card localizes labels, tooltips, and 5h countdowns and hides Now marker when resetTime is null', async () => {
+    const quotaKeys = [
+      'Remain', 'Used', 'Reserve', 'left', 'used', 'Now',
+      '{hours}h {minutes}m {seconds}s', '{minutes}m {seconds}s',
+      'Exact reset {time}', 'Reset {day} {time}',
+      'Click to toggle Remain / Used', 'Quota display mode',
+      'Working days', 'Reserve settings', 'Reserve percentage'
+    ];
+    for (const lang of ['zh', 'zh-TW', 'ja']) {
+      for (const key of quotaKeys) {
+        assert.notEqual(translate(lang, key), key, `${lang} missing translation for "${key}"`);
+      }
+    }
+
+    const providerCard = get('pools').children[0];
+    const nameSpan = providerCard.querySelector('.mq-provider-name');
+    const heroBtn = providerCard.querySelector('.mq-hero-btn');
+    const heroUnit = providerCard.querySelector('.mq-hero-unit');
+    const nowMarker = providerCard.querySelector('.mq-now-marker');
+    const nowPill = providerCard.querySelector('.mq-now-pill');
+    const resetTick = providerCard.querySelector('.mq-reset-tick');
+    const reset5hText = providerCard.querySelector('.mq-5h-countdown');
+    const reset5hTip = providerCard.querySelector('.mq-5h-tip');
+
+    for (const lang of ['zh', 'zh-TW', 'ja']) {
+      get('pref-language').value = lang;
+      get('pref-language').dispatch('change');
+      await flush();
+      assert.equal(nameSpan.textContent, translate(lang, 'Gemini Models'));
+      assert.equal(heroUnit.textContent, translate(lang, 'used'));
+      assert.equal(nowPill.textContent, translate(lang, 'Now'));
+      assert.equal(heroBtn.getAttribute('data-tip'), translate(lang, 'Click to toggle Remain / Used'));
+      assert.ok(reset5hText.textContent.length > 0);
+      assert.doesNotMatch(reset5hText.textContent, /\d+[hms]\b/);
+      assert.doesNotMatch(reset5hTip.getAttribute('data-tip'), /^Exact reset /);
+      assert.doesNotMatch(resetTick.getAttribute('data-tip'), /^Reset /);
+    }
+
+    // Null resetTime hides both nowMarker and resetTick instead of showing a misleading 50% Now marker
+    get('pref-language').value = 'en';
+    get('pref-language').dispatch('change');
+    await flush();
+    const savedReset = snapshot.quota.groups[0].rows[0].resetTime;
+    snapshot.quota.groups[0].rows[0].resetTime = null;
+    get('pref-showDockIcon').dispatch('change');
+    await flush();
+    assert.equal(nowMarker.hidden, true);
+    assert.equal(resetTick.hidden, true);
+    snapshot.quota.groups[0].rows[0].resetTime = savedReset;
+    get('pref-showDockIcon').dispatch('change');
+    await flush();
+    assert.equal(nowMarker.hidden, false);
+    assert.equal(resetTick.hidden, false);
   });
 
   await t.test('update banner, actions, and manual status render in four languages', async () => {
@@ -6036,7 +6174,7 @@ test('desktop quota overlay receives weekly readings and follows external segmen
   runDesktopMain(t, { showQuotaRing: true }, `
     const initial = quota.invoke('init');
     assert.equal(initial.weeklyQuotaSegmentMode, 'schedule');
-    assert.deepEqual(initial.weeklyQuotaDays, [1, 2, 3, 4, 5, 6, 0]);
+    assert.deepEqual(initial.weeklyQuotaDays, [1, 2, 3, 4, 5]);
     assert.equal(initial.quotaSelection, 'gemini:5h');
     assert.equal(initial.quotaResetTime, resetTime);
     assert.equal(initial.weeklyQuotaSegments, 7);

@@ -110,7 +110,7 @@ const isRingDisplay = value => ringDisplayModes.includes(value);
 const allDesktopItems = (1 << displayKeys.length) - 1;
 export const weeklyQuotaDefaults = {
   weeklyQuotaSegmentMode: 'schedule',
-  weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0],
+  weeklyQuotaDays: [1, 2, 3, 4, 5],
   weeklyQuotaSegments: 7
 };
 const booleanDefaults = {

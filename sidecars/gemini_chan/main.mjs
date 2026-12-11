@@ -10,6 +10,7 @@ import { bubbleDurationMs, minDisplayMs } from '../../desktop/quote-throttle.mjs
 import { createLogger } from '../../desktop/logger.mjs';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { findHostAppDataDir } from '../../scripts/context-engine.mjs';
+import { modelAssetFiles } from '../../scripts/context-display.mjs';
 import {
   countRunningHookSessions, customQuotesPath, hookStatePath, quotaRefreshPath, quotaSnapshotPath, isConversationId,
   claimRoutineGreeting, desktopMask, desktopRuntimeDir, desktopToyPath, displayKeys, readActiveConversation, readContextSnapshot, readHookState, readUnifiedConfig, reportVisibleConversation,
@@ -401,6 +402,7 @@ function snapshot(data, now = Date.now(), announceEvents = true, context) {
           return {
             id, period,
             fraction: pool?.fraction ?? null,
+            resetTime: pool?.resetTime ?? null,
             percentage: pool ? formatPercent(pool.fraction) : '—',
             countdown: formatCountdown(pool?.resetTime, now, language),
             meter: weeklyQuotaMeter({ id, fraction: pool?.fraction, resetTime: pool?.resetTime }, presentation, now)
@@ -494,7 +496,9 @@ for (const [route, asset] of assetsFor('default').staticRoutes) {
     return new Response('Not found', { status: 404, headers: noStore });
   }, 'GET');
 }
-app.api('/assets/logo.png', staticFile('../../assets/logo.png'), 'GET');
+for (const file of ['logo.png', ...modelAssetFiles]) {
+  app.api('/assets/' + file, staticFile('../../assets/' + file), 'GET');
+}
 app.api('/api/state', data => snapshot(data), 'GET');
 app.api('/api/conversation/visible', data => {
   const now = Date.now();
