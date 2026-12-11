@@ -16,6 +16,7 @@ import { loadCharacter } from './character-loader.mjs';
 import { usesWindowShape } from './hit-test.mjs';
 import { createOverlayInput, popupOverlayMenu } from './overlay-input.mjs';
 import { connectX11InputShape } from './x11-input-shape.mjs';
+import { createTaskbarHost } from './taskbar-host.mjs';
 import { baseSize, desktopAnchorPoint, dockedRingPoint, petNearHorizontalEdge, placeDesktopWindow,
   placeRingPair, placeRingWindow, sidebarWidth, visibleDesktopElements } from './layout.mjs';
 import { createLogger } from './logger.mjs';
@@ -31,8 +32,10 @@ import { quotaEntries } from '../sidecars/gemini_chan/quota.mjs';
 const localFile = path => fileURLToPath(new URL(path, import.meta.url));
 const log = createLogger(join(dirname(unifiedConfigPath), 'desktop.log'));
 const mac = process.platform === 'darwin';
+const win = process.platform === 'win32';
 const x11 = process.platform === 'linux';
 const shapedInput = usesWindowShape(process.platform, process.env);
+const isWindowVisible = window => !window.isDestroyed() && window.isVisible();
 const validScreenPoint = point => Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
   Math.abs(point.x) <= 1_000_000 && Math.abs(point.y) <= 1_000_000;
 const visibilityShortcut = 'CommandOrControl+Shift+G';
@@ -104,6 +107,10 @@ async function start() {
   let ringsRevealed = false;
   let nearEdge = false;
   let drag;
+  let dragMoveTimer;
+  let lastDragMoveAt = 0;
+  const dragFrameMs = 16;
+  const x11CalibrateMs = 80;
   let patCount = 0;
   let sleepyTapCount = 0;
   let current;
@@ -122,6 +129,7 @@ async function start() {
   let quitTimer;
   let desktopPublished = false;
   let lastDockShow = -Infinity;
+  let taskbarHost;
   const instance = { pid: process.pid, startedAt: Date.now() };
   let exiting = false;
   const inputShape = shapedInput ? await connectX11InputShape() : null;
@@ -134,14 +142,14 @@ async function start() {
       ...baseSize, title: character.name, icon: character.logoPath,
       transparent: true, backgroundColor: '#00000000', frame: false, hasShadow: false,
       resizable: false, maximizable: false, fullscreenable: false,
-      focusable: false, thickFrame: false, skipTaskbar: !presentation.showDockIcon, show: false,
+      focusable: false, thickFrame: false, skipTaskbar: win || !presentation.showDockIcon, show: false,
       ...(mac && { type: 'panel', enableLargerThanScreen: true }),
       webPreferences: { preload: localFile('./preload.cjs'), partition: 'overlay-' + kind,
         sandbox: true, contextIsolation: true, nodeIntegration: false }
     });
     const page = window.webContents;
     const input = createOverlayInput(window, inputShape);
-    const overlay = { kind, window, page, input, loading: true, reloadAttempts: 0 };
+    const overlay = { kind, window, page, input, loading: true, reloadAttempts: 0, calibrationPending: false };
     overlays.set(kind, overlay);
     page.on('will-navigate', event => event.preventDefault());
     page.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -166,12 +174,19 @@ async function start() {
       if (window.isVisible()) hideElement(kind);
     });
     window.on('show', () => {
+      if (x11 && overlay.calibrationPending && !drag) scheduleOverlayCalibration(overlay);
       input.invalidate();
       input.poll(screen.getCursorScreenPoint());
     });
     window.on('hide', () => {
+      stopOverlayCalibrationTimer(overlay);
       if (drag?.overlay === overlay) endDrag();
       input.poll();
+    });
+    window.on('closed', () => {
+      clearOverlayCalibration(overlay);
+      input.dispose();
+      if (drag?.overlay === overlay) endDrag({ windowClosed: true });
     });
   }
 
@@ -268,7 +283,26 @@ async function start() {
     for (const { window } of overlays.values()) if (!window.isDestroyed()) syncWindowLevel(window);
   }
 
+  function syncTaskbarHost(show) {
+    if (show && !exiting) {
+      taskbarHost ??= createTaskbarHost(BrowserWindow, {
+        title: character.name, icon: character.logoPath,
+        // Clicking the taskbar button toggles the pet overlays.
+        onClick: toggleVisibility,
+        // Closing the taskbar window quits the app.
+        onClose: () => app.quit()
+      });
+    } else {
+      taskbarHost?.destroy();
+      taskbarHost = undefined;
+    }
+  }
+
   async function syncDockVisibility(show) {
+    if (win) {
+      syncTaskbarHost(show);
+      return;
+    }
     if (!mac) {
       for (const { window } of overlays.values()) if (!window.isDestroyed()) window.setSkipTaskbar(!show);
       return;
@@ -304,7 +338,7 @@ async function start() {
 
   function pollInput() {
     if (!windowsReady || exiting) return;
-    const feather = window.isVisible() && !drag?.character && current?.toy === 'feather';
+    const feather = isWindowVisible(window) && !drag?.character && current?.toy === 'feather';
     let cursor;
     for (const { window, input } of overlays.values()) {
       if (!input.nativeShapeActive && !window.isDestroyed() && window.isVisible()) {
@@ -316,7 +350,7 @@ async function start() {
 
   function syncInputTimer() {
     if (!windowsReady || exiting) return;
-    const feather = window.isVisible() && !drag?.character && current?.toy === 'feather';
+    const feather = isWindowVisible(window) && !drag?.character && current?.toy === 'feather';
     const needsCursor = [...overlays.values()].some(({ window, input }) =>
       !window.isDestroyed() && window.isVisible() && !input.nativeShapeActive);
     const interval = feather || needsCursor ? 15 : 250;
@@ -326,10 +360,83 @@ async function start() {
     inputTimer = setInterval(pollInput, interval);
   }
 
+  function stopOverlayCalibrationTimer(overlay) {
+    clearTimeout(overlay.calibrateTimer);
+    overlay.calibrateTimer = undefined;
+  }
+
+  function clearOverlayCalibration(overlay) {
+    stopOverlayCalibrationTimer(overlay);
+    overlay.calibrationPending = false;
+  }
+
+  function calibrateOverlayBounds(overlay) {
+    overlay.calibrateTimer = undefined;
+    // The active gesture will reschedule any pending calibration when it ends.
+    if (exiting || drag || overlay.window.isDestroyed() || !overlay.window.isVisible()) return;
+    const requested = overlay.requestedBounds;
+    if (!requested) return;
+    const live = overlay.window.getBounds();
+    overlay.calibrationPending = false;
+    if (!Number.isFinite(live?.x) || !Number.isFinite(live?.y)) return;
+    // Ignore <= 1 DIP fractional-scale pixel rounding; calibrate only when the WM clamped the window.
+    if (Math.abs(live.x - requested.x) <= 1 && Math.abs(live.y - requested.y) <= 1) return;
+    const calibrated = { x: live.x, y: live.y, width: requested.width, height: requested.height };
+    overlay.actualBounds = calibrated;
+    overlay.requestedBounds = calibrated;
+    const scale = overlay.scale ?? windowScale ?? 1;
+    const display = screen.getDisplayNearestPoint({ x: calibrated.x, y: calibrated.y });
+    overlay.input.place(calibrated, scale, display.scaleFactor || 1);
+    overlay.input.poll(screen.getCursorScreenPoint());
+    if (overlay.kind === 'character') {
+      position = calibrated;
+      const config = { ...presentation, showPet: true, showQuotaRing: false, showContextRing: false, contourEdges: true };
+      petAnchor = desktopAnchorPoint(calibrated, layoutSide, scale, config);
+    } else if (overlay.ringTargetBounds && overlay.ringBase) {
+      const nextRing = {
+        x: overlay.ringBase.x + (overlay.ringTargetBounds.x - calibrated.x) / scale,
+        y: overlay.ringBase.y + (overlay.ringTargetBounds.y - calibrated.y) / scale
+      };
+      const ringChanged = !overlay.ring || overlay.ring.x !== nextRing.x || overlay.ring.y !== nextRing.y;
+      overlay.ring = nextRing;
+      if (ringChanged && !overlay.loading && !overlay.page.isCrashed()) {
+        overlay.page.send('pet:ring-layout', overlay.ring);
+      }
+    }
+  }
+
+  function scheduleOverlayCalibration(overlay) {
+    if (!x11) return;
+    stopOverlayCalibrationTimer(overlay);
+    overlay.calibrationPending = true;
+    if (drag) return;
+    overlay.calibrateTimer = setTimeout(() => calibrateOverlayBounds(overlay), x11CalibrateMs);
+    overlay.calibrateTimer.unref?.();
+  }
+
   function placeOverlay(overlay, bounds, scale, display) {
     const { window, page, input } = overlay;
-    window.setBounds(bounds);
-    const actual = window.getBounds();
+    let actual;
+    if (x11) {
+      const prev = overlay.requestedBounds;
+      const sameBounds = Boolean(prev && overlay.displayId === display.id &&
+        prev.x === bounds.x && prev.y === bounds.y && prev.width === bounds.width && prev.height === bounds.height);
+      actual = overlay.actualBounds;
+      if (!sameBounds || !actual) {
+        const normalized = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+        overlay.requestedBounds = normalized;
+        overlay.displayId = display.id;
+        window.setBounds(normalized);
+        // On X11, ConfigureNotify is asynchronous so a synchronous getBounds() right after
+        // setBounds() returns the previous frame's position and rounds fractional-DPI sizes up.
+        actual = normalized;
+        overlay.actualBounds = actual;
+        scheduleOverlayCalibration(overlay);
+      }
+    } else {
+      window.setBounds(bounds);
+      actual = window.getBounds();
+    }
     input.place(actual, scale, display.scaleFactor || 1);
     if (overlay.scale !== scale) {
       page.setZoomFactor(scale);
@@ -344,32 +451,43 @@ async function start() {
     presentation.scale, presentation.edgeInset)) {
     const overlay = overlays.get(kind);
     const { bounds, center, scale, ring } = placement;
+    overlay.ringTargetBounds = bounds;
+    overlay.ringBase = ring;
     const actual = placeOverlay(overlay, bounds, scale, display);
     overlay.center = center;
-    overlay.ring = { x: ring.x + (bounds.x - actual.x) / scale, y: ring.y + (bounds.y - actual.y) / scale };
-    if (!overlay.loading && !overlay.page.isCrashed()) overlay.page.send('pet:ring-layout', overlay.ring);
+    const nextRing = { x: ring.x + (bounds.x - actual.x) / scale, y: ring.y + (bounds.y - actual.y) / scale };
+    const ringChanged = !overlay.ring || overlay.ring.x !== nextRing.x || overlay.ring.y !== nextRing.y;
+    overlay.ring = nextRing;
+    if ((!x11 || ringChanged) && !overlay.loading && !overlay.page.isCrashed()) {
+      overlay.page.send('pet:ring-layout', overlay.ring);
+    }
   }
 
   function place(target = presentation.characterPosition, display, dragging = false) {
     const petDisplay = display ?? (target ? screen.getDisplayNearestPoint(target) : screen.getPrimaryDisplay());
     const workArea = petDisplay.workArea;
-    const config = { ...presentation, showPet: true, showQuotaRing: false, showContextRing: false, contourEdges: true };
+    const lockSide = x11 && dragging;
+    const config = {
+      ...presentation, showPet: true, showQuotaRing: false, showContextRing: false, contourEdges: true,
+      ...(lockSide && { lockSide: true })
+    };
+    const referenceSide = lockSide ? layoutSide : config.side;
     // A saved point is the stage anchor in screen DIPs. Convert it using the
     // destination zoom so changing size or display does not shift the anchor.
-    const { scale } = placeDesktopWindow(null, workArea, config);
-    const offset = desktopAnchorPoint({ x: 0, y: 0 }, config.side, scale, config);
+    const { scale } = placeDesktopWindow(null, workArea, config, referenceSide);
+    const offset = desktopAnchorPoint({ x: 0, y: 0 }, referenceSide, scale, config);
     const origin = target && { x: target.x - offset.x, y: target.y - offset.y };
-    const { side, ...bounds } = placeDesktopWindow(origin, workArea, config);
+    const { side, ...bounds } = placeDesktopWindow(origin, workArea, config, referenceSide);
     const changedSide = layoutSide !== side;
     layoutSide = side;
     windowScale = bounds.scale;
     const { x, y, width, height } = bounds;
-    position = placeOverlay(pet, { x, y, width, height }, windowScale, petDisplay);
+    if (!window.isDestroyed()) position = placeOverlay(pet, { x, y, width, height }, windowScale, petDisplay);
     petAnchor = desktopAnchorPoint(position, side, windowScale, config);
     nearEdge = petNearHorizontalEdge(position, side, windowScale, config, workArea);
     const rings = ringKinds.flatMap(kind => {
       const saved = presentation[desktopPositionKeys[kind]];
-      if (drag?.overlay.kind === kind || (dragging && saved)) return [];
+      if (overlays.get(kind).window.isDestroyed() || drag?.overlay.kind === kind || (dragging && saved)) return [];
       const target = saved ?? dockedRingPoint(kind, position, side, windowScale, presentation);
       const display = saved ? screen.getDisplayNearestPoint(saved) : petDisplay;
       return [{ kind, target, display, displayId: display.id, workArea: display.workArea }];
@@ -494,7 +612,7 @@ async function start() {
       compaction = undefined;
       compactionUntil = 0;
     }
-    if (compressed && (window.isVisible() || overlays.get('context').window.isVisible())) {
+    if (compressed && (window.isVisible() || isWindowVisible(overlays.get('context').window))) {
       compaction = compressed;
       compactionUntil = now + oneShotMs;
       playSound('compaction');
@@ -593,7 +711,7 @@ async function start() {
     if (!current || Object.keys(next).some(key => current[key] !== next[key])) {
       current = next;
       for (const overlay of overlays.values()) {
-        if (!overlay.loading && overlay.window.isVisible() && !overlay.page.isCrashed()) {
+        if (!overlay.loading && isWindowVisible(overlay.window) && !overlay.page.isCrashed()) {
           overlay.page.send('pet:update', stateFor(overlay.kind));
         }
       }
@@ -664,7 +782,7 @@ async function start() {
 
   function playSound(scene) {
     if (!presentation.sfxEnabled) return;
-    const visible = [...overlays.values()].find(({ window, page }) => window.isVisible() && !page.isCrashed());
+    const visible = [...overlays.values()].find(({ window, page }) => isWindowVisible(window) && !page.isCrashed());
     visible?.page.send('pet:chime', scene);
   }
 
@@ -794,13 +912,28 @@ async function start() {
     ]);
   }
 
-  function moveDrag(overlay, cursor) {
-    if (drag?.overlay !== overlay || !validScreenPoint(cursor)) return;
-    const dx = cursor.x - drag.cursor.x;
-    const dy = cursor.y - drag.cursor.y;
-    const started = !drag.moving && Math.hypot(dx, dy) >= 5;
+  function resolveDragSample(point) {
+    if (validScreenPoint(point)) {
+      return { cursor: point, dx: point.x - drag.cursor.x, dy: point.y - drag.cursor.y, hostSample: false };
+    }
+    if (point === undefined && x11) {
+      const live = screen.getCursorScreenPoint();
+      if (!validScreenPoint(live)) return null;
+      return { cursor: live, dx: live.x - drag.hostCursor.x, dy: live.y - drag.hostCursor.y, hostSample: true };
+    }
+    return null;
+  }
+
+  function applyDragMove(overlay, point) {
+    if (drag?.overlay !== overlay) return;
+    const sample = resolveDragSample(point);
+    if (!sample) return;
+    const { cursor, dx, dy, hostSample } = sample;
+    const started = !drag.moving && (hostSample || Math.hypot(dx, dy) >= 5);
+    if (started) inputShape?.setPaused?.(true);
     drag.moving ||= started;
     if (!drag.moving) return;
+    lastDragMoveAt = Date.now();
     const target = { x: Math.round(drag.position.x + dx), y: Math.round(drag.position.y + dy) };
     const display = screen.getDisplayNearestPoint({ x: Math.round(cursor.x), y: Math.round(cursor.y) });
     if (drag.character) {
@@ -809,13 +942,60 @@ async function start() {
     } else placeRing(overlay.kind, target, display);
   }
 
-  function endDrag() {
+  function moveDrag(overlay, point) {
+    if (drag?.overlay !== overlay) return;
+    if (!x11) {
+      applyDragMove(overlay, point);
+      return;
+    }
+    if (point !== undefined && !validScreenPoint(point)) return;
+    const elapsed = Date.now() - lastDragMoveAt;
+    if (!drag.moving || elapsed >= dragFrameMs) {
+      clearTimeout(dragMoveTimer);
+      dragMoveTimer = undefined;
+      drag.hasPendingPoint = false;
+      drag.pendingPoint = undefined;
+      applyDragMove(overlay, point);
+      return;
+    }
+    drag.pendingPoint = point;
+    drag.hasPendingPoint = true;
+    if (!dragMoveTimer) {
+      dragMoveTimer = setTimeout(() => {
+        dragMoveTimer = undefined;
+        if (!drag || drag.overlay !== overlay || !drag.hasPendingPoint) return;
+        const nextPoint = drag.pendingPoint;
+        drag.hasPendingPoint = false;
+        drag.pendingPoint = undefined;
+        applyDragMove(overlay, nextPoint);
+      }, dragFrameMs - elapsed);
+    }
+  }
+
+  function resumeOverlayCalibrations() {
+    if (!x11 || exiting) return;
+    for (const overlay of overlays.values()) {
+      if (overlay.calibrationPending && !overlay.window.isDestroyed() && overlay.window.isVisible()) {
+        scheduleOverlayCalibration(overlay);
+      }
+    }
+  }
+
+  function endDrag({ windowClosed = false } = {}) {
     const finished = drag;
     if (!finished) return false;
+    clearTimeout(dragMoveTimer);
+    dragMoveTimer = undefined;
     drag = null;
+    inputShape?.setPaused?.(false);
+    if (windowClosed) {
+      resumeOverlayCalibrations();
+      return false;
+    }
     finished.overlay.input.capture(false);
     finished.overlay.input.poll(screen.getCursorScreenPoint());
     if (finished.moving) {
+      if (x11 && finished.character) placementPending = true;
       const { kind, center } = finished.overlay;
       try {
         if (!setUnifiedConfig({ [desktopPositionKeys[kind]]: finished.character ? petAnchor : center })) {
@@ -828,11 +1008,12 @@ async function start() {
       }
     }
     if (finished.moving || placementPending) update({ interactive: finished.character, forceConfig: true });
+    resumeOverlayCalibrations();
     return finished.moving;
   }
 
   function sender(event) {
-    return [...overlays.values()].find(overlay => overlay.page === event.sender &&
+    return [...overlays.values()].find(overlay => overlay.page === event.sender && !overlay.window.isDestroyed() &&
       event.senderFrame === overlay.page.mainFrame);
   }
 
@@ -860,14 +1041,14 @@ async function start() {
       showPet: kind === 'character' && presentation.showPet,
       showQuotaRing: kind === 'quota' && presentation.showQuotaRing,
       showContext: kind === 'context' && presentation.showContextRing,
-      showCompactionOnPet: kind === 'character' && !overlays.get('context').window.isVisible(),
+      showCompactionOnPet: kind === 'character' && !isWindowVisible(overlays.get('context').window),
       hasClickRings: hasClickRings(presentation)
     };
   }
 
   handle('pet:init', ({ kind, ring }) => {
     update();
-    return { ...stateFor(kind), kind, ring, name: character.name, sidebarWidth,
+    return { ...stateFor(kind), kind, ring, hostDragCursor: x11, name: character.name, sidebarWidth,
       actions: kind === 'character' ? assets.actions : [],
       quote: kind === 'character' && currentQuote?.expiresAt > Date.now() ? currentQuote : undefined };
   });
@@ -939,7 +1120,7 @@ async function start() {
     contextMenu = buildMenu(kind);
     try {
       popupOverlayMenu(contextMenu, window, () => { contextMenu = undefined; }, process.platform, {
-        tray, position: screen.getCursorScreenPoint(), showTaskbarIcon: () => presentation.showDockIcon
+        tray, position: screen.getCursorScreenPoint(), showTaskbarIcon: () => !win && presentation.showDockIcon
       });
     }
     catch (error) { log('Could not open desktop menu', error); }
@@ -956,8 +1137,13 @@ async function start() {
   listen('pet:drag-start', (overlay, cursor) => {
     if (drag || !overlay.window.isVisible() || !validScreenPoint(cursor)) return;
     const character = overlay.kind === 'character';
-    drag = { overlay, cursor, position: character ? petAnchor : overlay.center,
-      moving: false, character, before: current?.action.id };
+    const hostStart = x11 ? screen.getCursorScreenPoint() : null;
+    drag = {
+      overlay, cursor,
+      hostCursor: validScreenPoint(hostStart) ? hostStart : cursor,
+      position: character ? petAnchor : overlay.center,
+      moving: false, character, before: current?.action.id
+    };
     overlay.input.capture(true);
     overlay.input.poll(drag.cursor);
   }, null);
@@ -965,7 +1151,11 @@ async function start() {
   listen('pet:drag-cancel', overlay => { if (drag?.overlay === overlay) endDrag(); }, null);
   handle('pet:drag-end', (overlay, point) => {
     if (drag?.overlay !== overlay) return false;
-    moveDrag(overlay, point);
+    clearTimeout(dragMoveTimer);
+    dragMoveTimer = undefined;
+    drag.hasPendingPoint = false;
+    drag.pendingPoint = undefined;
+    applyDragMove(overlay, point);
     return endDrag();
   });
 
@@ -982,6 +1172,10 @@ async function start() {
     clearInterval(updateTimer);
     clearInterval(inputTimer);
     clearTimeout(dockHideTimer);
+    taskbarHost?.destroy();
+    taskbarHost = undefined;
+    clearTimeout(dragMoveTimer);
+    for (const overlay of overlays.values()) clearOverlayCalibration(overlay);
     clearInterval(heartbeatTimer);
     clearInterval(quitTimer);
     stopWatchdog?.();
@@ -989,6 +1183,10 @@ async function start() {
   });
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
     screen.on(event, () => {
+      for (const overlay of overlays.values()) {
+        clearOverlayCalibration(overlay);
+        overlay.requestedBounds = undefined;
+      }
       if (!windowsReady || exiting) return;
       if (drag) placementPending = true;
       else place();
@@ -1006,7 +1204,7 @@ async function start() {
   tray.setToolTip(character.name);
   if (x11) {
     tray.on('click', () => {
-      const anchor = [...overlays.values()].find(({ window }) => window.isVisible())?.window;
+      const anchor = [...overlays.values()].find(({ window }) => isWindowVisible(window))?.window;
       buildMenu().popup(anchor ? { window: anchor } : {});
     });
   } else {

@@ -8,6 +8,7 @@ const shapeInput = 2;
 const unsorted = 0;
 const xShapeRectangles = 1;
 const xShapeMask = 2;
+const xShapeSelectInput = 6;
 const familyLocal = 256;
 const familyWild = 65535;
 const cookieAuth = 'MIT-MAGIC-COOKIE-1';
@@ -143,6 +144,16 @@ export function encodeResetInputShape(shapeOpcode, xid) {
   return buffer;
 }
 
+export function encodeSelectShapeInput(shapeOpcode, xid, enable = true) {
+  const buffer = Buffer.alloc(12);
+  buffer[0] = shapeOpcode;
+  buffer[1] = xShapeSelectInput;
+  buffer.writeUInt16LE(3, 2);
+  buffer.writeUInt32LE(xid >>> 0, 4);
+  buffer[8] = enable ? 1 : 0;
+  return buffer;
+}
+
 function readAuth(target, env, home, localHost) {
   const authPath = env.XAUTHORITY || join(home, '.Xauthority');
   try {
@@ -157,7 +168,8 @@ export function connectX11InputShape({
   home = homedir(),
   localHost = hostname(),
   connect = createConnection,
-  timeoutMs = 2000
+  timeoutMs = 2000,
+  restoreDelayMs = 48
 } = {}) {
   const target = parseX11Display(env.DISPLAY);
   if (!target) return Promise.resolve(null);
@@ -169,8 +181,50 @@ export function connectX11InputShape({
     let phase = 'setup-header';
     let needed = 8;
     let maxRequestWords = 65535;
+    let shapeEventBase = 0;
+    let paused = false;
+    const selectedWindows = new Set();
+    const desiredPackets = new Map();
+    const dirtyWindows = new Set();
+    const restoreTimers = new Map();
     let chunks = [];
     let buffered = 0;
+
+    const clearRestoreTimer = id => {
+      const timer = restoreTimers.get(id);
+      if (timer) {
+        clearTimeout(timer);
+        restoreTimers.delete(id);
+      }
+    };
+
+    const scheduleRestore = id => {
+      if (closed || !desiredPackets.get(id)) {
+        dirtyWindows.delete(id);
+        clearRestoreTimer(id);
+        return;
+      }
+      if (paused) {
+        dirtyWindows.add(id);
+        clearRestoreTimer(id);
+        return;
+      }
+      clearRestoreTimer(id);
+      if (!(restoreDelayMs > 0)) {
+        dirtyWindows.delete(id);
+        const desired = desiredPackets.get(id);
+        if (!closed && desired) socket.write(desired);
+        return;
+      }
+      const timer = setTimeout(() => {
+        restoreTimers.delete(id);
+        dirtyWindows.delete(id);
+        const desired = desiredPackets.get(id);
+        if (!closed && !paused && desired) socket.write(desired);
+      }, restoreDelayMs);
+      timer.unref?.();
+      restoreTimers.set(id, timer);
+    };
 
     const finish = value => {
       if (settled) return;
@@ -183,10 +237,23 @@ export function connectX11InputShape({
     try { socket = connect({ path: target.socketPath }); }
     catch { resolve(null); return; }
 
-    const fail = () => {
+    const cleanUp = () => {
+      if (closed) return;
       closed = true;
-      try { socket.destroy(); } catch {}
+      for (const timer of restoreTimers.values()) clearTimeout(timer);
+      restoreTimers.clear();
+      dirtyWindows.clear();
+      desiredPackets.clear();
+      selectedWindows.clear();
+      chunks = [];
+      buffered = 0;
       finish(null);
+    };
+
+    const fail = () => {
+      if (closed) return;
+      cleanUp();
+      try { socket.destroy(); } catch {}
     };
 
     const timer = setTimeout(fail, timeoutMs);
@@ -202,12 +269,9 @@ export function connectX11InputShape({
     }
 
     socket.on('error', fail);
-    socket.on('close', () => {
-      closed = true;
-      finish(null);
-    });
+    socket.on('close', cleanUp);
     socket.on('connect', () => {
-      socket.write(encodeSetupRequest(auth));
+      if (!closed) socket.write(encodeSetupRequest(auth));
     });
     socket.on('data', chunk => {
       if (closed) return;
@@ -227,8 +291,9 @@ export function connectX11InputShape({
           socket.write(encodeQueryExtension('SHAPE'));
         } else if (phase === 'query-shape') {
           const reply = take(32);
-          if (reply[0] !== 1 || reply[8] !== 1) return fail();
+          if (reply[0] !== 1 || reply[8] !== 1 || reply.readUInt32LE(4) !== 0) return fail();
           const shapeOpcode = reply[9];
+          shapeEventBase = reply[10] >= 64 && reply[10] < 128 ? reply[10] : 0;
           phase = 'shape-requests';
           socket.unref?.();
           const maxRects = Math.max(1, Math.floor((maxRequestWords - 4) / 2));
@@ -237,17 +302,47 @@ export function connectX11InputShape({
             get available() { return !closed; },
             setRectangles(xid, rects) {
               if (closed || !Number.isInteger(xid) || xid <= 0) return false;
-              const packet = rects === null
-                ? encodeResetInputShape(shapeOpcode, xid)
-                : encodeShapeInputRectangles(shapeOpcode, xid, rects.slice(0, maxRects));
+              const id = xid >>> 0;
+              clearRestoreTimer(id);
+              dirtyWindows.delete(id);
+              let packet;
+              if (rects === null) {
+                desiredPackets.delete(id);
+                packet = encodeResetInputShape(shapeOpcode, id);
+              } else {
+                packet = encodeShapeInputRectangles(shapeOpcode, id, rects.slice(0, maxRects));
+                desiredPackets.set(id, packet);
+              }
+              if (shapeEventBase && !selectedWindows.has(id)) {
+                selectedWindows.add(id);
+                socket.write(encodeSelectShapeInput(shapeOpcode, id, true));
+              }
               socket.write(packet);
               return true;
             },
-            close() {
+            forgetWindow(xid) {
+              const id = xid >>> 0;
+              clearRestoreTimer(id);
+              dirtyWindows.delete(id);
+              desiredPackets.delete(id);
+              selectedWindows.delete(id);
+            },
+            setPaused(nextPaused) {
               if (closed) return;
-              closed = true;
-              try { socket.destroy(); } catch {}
-            }
+              const value = Boolean(nextPaused);
+              if (paused === value) return;
+              paused = value;
+              if (paused) {
+                for (const [id, timer] of restoreTimers) {
+                  clearTimeout(timer);
+                  dirtyWindows.add(id);
+                }
+                restoreTimers.clear();
+              } else {
+                for (const id of [...dirtyWindows]) scheduleRestore(id);
+              }
+            },
+            close: fail
           });
         } else {
           const frame = take(32);
@@ -255,6 +350,12 @@ export function connectX11InputShape({
           // this connection's cached shapes and switches every window to polling.
           const type = frame[0] & 0x7f;
           if (type === 0 || type === 1 || type === 35) return fail();
+          // Chromium X11Window::ResetWindowRegion() asynchronously unshapes ShapeInput
+          // on ConfigureNotify after setBounds; coalesce bursts via trailing debounce.
+          if (shapeEventBase && type === shapeEventBase && frame[1] === shapeInput &&
+              frame[20] === 0 && (frame.readUInt16LE(12) > 0 || frame.readUInt16LE(14) > 0)) {
+            scheduleRestore(frame.readUInt32LE(4));
+          }
         }
       }
     });

@@ -84,8 +84,9 @@ export function placeDesktopWindow(target, workArea, config, fromSide = config.s
   const petHalfWidth = (config.showPet && !config.contourEdges ? stageWidth : original.right - original.left) * scale / 2;
   const nearLeft = anchor - petHalfWidth - workArea.x < distanceToEdge;
   const nearRight = rightEdge - anchor - petHalfWidth < distanceToEdge;
-  const side = nearLeft && nearRight ? (anchor < workArea.x + workArea.width / 2 ? 'right' : 'left')
-    : nearLeft ? 'right' : nearRight ? 'left' : config.side;
+  const side = config.lockSide ? fromSide
+    : nearLeft && nearRight ? (anchor < workArea.x + workArea.width / 2 ? 'right' : 'left')
+      : nearLeft ? 'right' : nearRight ? 'left' : config.side;
   const footprint = desktopFootprint(side, config);
   const { left, right, top, bottom } = footprint;
   const x = Math.min(Math.max(Math.round(anchor - footprint.anchor * scale), Math.ceil(workArea.x - left * scale)),

@@ -75,6 +75,7 @@ const quotes = createQuoteThrottle(showQuote);
 let quoteSeen = 0;
 let state;
 let role;
+let hostDragCursor = false;
 let ringCenter;
 let reportContent;
 let quotaReportMeters = [];
@@ -90,6 +91,8 @@ const popover = bindRingPopover(rings, renderReport, () => true);
 const sound = createSoundPlayer(window.AudioContext, () => Boolean(state?.sfxEnabled));
 const label = (key, values) => t(state?.language, key, values);
 let press;
+let dragFrame;
+let hasPendingDragMove = false;
 let fadeTimer;
 let lastToyMeasure = 0;
 let hideTimer;
@@ -618,11 +621,32 @@ function bindDrag(element, kind) {
   });
 }
 
+function cancelQueuedDragMove() {
+  if (dragFrame !== undefined) {
+    cancelAnimationFrame(dragFrame);
+    dragFrame = undefined;
+  }
+  hasPendingDragMove = false;
+}
+
+function queueDragMove() {
+  hasPendingDragMove = true;
+  if (dragFrame !== undefined) return;
+  dragFrame = requestAnimationFrame(() => {
+    dragFrame = undefined;
+    if (!press || !hasPendingDragMove) return;
+    hasPendingDragMove = false;
+    api.moveDrag();
+  });
+}
+
 document.addEventListener('pointermove', event => {
   if (press?.id !== event.pointerId) return;
-  const dx = event.screenX - press.x;
-  const elapsed = Math.max(8, event.timeStamp - press.lastMove);
-  press.tilt = clamp(dx / elapsed * 8, 10);
+  if (!hostDragCursor || !press.moving) {
+    const dx = event.screenX - press.x;
+    const elapsed = Math.max(8, event.timeStamp - press.lastMove);
+    press.tilt = clamp(dx / elapsed * 8, 10);
+  }
   if (!press.moving) {
     const crossedThreshold = sample => Math.hypot(sample.screenX - press.startX, sample.screenY - press.startY) >= 5;
     press.moving = crossedThreshold(event);
@@ -630,23 +654,28 @@ document.addEventListener('pointermove', event => {
       const crossed = event.getCoalescedEvents?.().find(crossedThreshold);
       if (crossed) {
         press.moving = true;
-        api.moveDrag(screenPoint(crossed));
+        if (!hostDragCursor) api.moveDrag(screenPoint(crossed));
       }
     }
   }
   press.x = event.screenX;
   press.lastMove = event.timeStamp;
-  api.moveDrag(screenPoint(event));
+  if (hostDragCursor) {
+    if (press.moving) queueDragMove();
+  } else {
+    api.moveDrag(screenPoint(event));
+  }
 }, true);
 
 document.addEventListener('pointerup', async event => {
   if (press?.id !== event.pointerId) return;
-  const { kind, at } = press;
+  cancelQueuedDragMove();
+  const { kind, at, moving } = press;
   const short = performance.now() - at < 500;
   const alreadyLifted = lift > 0;
   landing = alreadyLifted;
   press = null;
-  const moved = await api.finishDrag(screenPoint(event));
+  const moved = await api.finishDrag(hostDragCursor && moving ? undefined : screenPoint(event));
   if (kind) {
     if (!moved && short) popover.toggle(kind);
   } else if (moved && !alreadyLifted && !motion.matches) {
@@ -659,6 +688,7 @@ document.addEventListener('pointerup', async event => {
 for (const event of ['pointercancel', 'lostpointercapture']) {
   document.addEventListener(event, ({ pointerId }) => {
     if (press?.id !== pointerId) return;
+    cancelQueuedDragMove();
     landing = lift > 0;
     press = null;
     api.cancelDrag();
@@ -703,6 +733,7 @@ resizeObserver.observe(contextRing);
 async function init() {
   const initial = await api.init();
   role = initial.kind;
+  hostDragCursor = initial.hostDragCursor === true;
   document.body.dataset.role = role;
   positionRing(initial.ring);
   api.onRingLayout(positionRing);

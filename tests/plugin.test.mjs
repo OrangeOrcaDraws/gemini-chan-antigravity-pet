@@ -36,6 +36,7 @@ import { bindRingPopover, contextRingReadout } from '../desktop/ring-popover.mjs
 import { characterHitRegions, desktopWindowSize, dockedRingPoint, petNearHorizontalEdge, placeDesktopWindow,
   placeRingWindow, positionForSideChange, ringRadius, ringReportPlacement, sidebarWidth, visibleDesktopElements } from '../desktop/layout.mjs';
 import { createOverlayInput, popupOverlayMenu } from '../desktop/overlay-input.mjs';
+import { createTaskbarHost } from '../desktop/taskbar-host.mjs';
 import { createLogger } from '../desktop/logger.mjs';
 import { formatQuotaAlert, formatQuotaReport, trackQuotaStep } from '../desktop/quota.mjs';
 import { bubbleRemaining, createQuoteThrottle, minDisplayMs } from '../desktop/quote-throttle.mjs';
@@ -48,7 +49,7 @@ test('plugin metadata and sidecar entry point match the native schemas', () => {
   assert.equal(plugin.$schema, 'https://antigravity.google/schemas/v1/plugin.json');
   assert.equal(plugin.name, 'gemini-chan');
   assert.equal(plugin.displayName, 'Gemini-chan');
-  assert.equal(plugin.version, '1.2.2');
+  assert.equal(plugin.version, '1.2.3');
   assert.match(plugin.description, /English \/ 简体中文 \/ 繁體中文 \/ 日本語/);
   assert.equal(read('package.json').version, plugin.version);
   assert.equal(read('desktop/package.json').version, plugin.version);
@@ -4973,6 +4974,184 @@ test('X11 input shape client parses display and Xauthority and encodes SHAPE Sha
   assert.deepEqual(ignored, [true, false, true]);
 });
 
+function mockX11Shape({ restoreDelayMs = 20, extraReplyWords = 0 } = {}) {
+  const writes = [];
+  const socket = new EventEmitter();
+  socket.write = data => {
+    writes.push(Buffer.from(data));
+    if (writes.length === 1) {
+      const header = Buffer.alloc(8);
+      header[0] = 1;
+      header.writeUInt16LE(5, 6);
+      const body = Buffer.alloc(20);
+      body.writeUInt16LE(1024, 18);
+      socket.emit('data', Buffer.concat([header, body]));
+    } else if (writes.length === 2) {
+      const reply = Buffer.alloc(32 + extraReplyWords * 4);
+      reply[0] = 1;
+      reply.writeUInt32LE(extraReplyWords, 4);
+      reply[8] = 1;   // SHAPE present
+      reply[9] = 129; // major opcode
+      reply[10] = 64; // shapeEventBase
+      socket.emit('data', reply);
+    }
+  };
+  let destroyCalls = 0;
+  socket.destroy = () => { destroyCalls++; socket.emit('close'); };
+
+  const ready = connectX11InputShape({
+    env: { DISPLAY: ':0' },
+    restoreDelayMs,
+    connect() {
+      queueMicrotask(() => socket.emit('connect'));
+      return socket;
+    }
+  });
+  return { ready, socket, writes, get destroyCalls() { return destroyCalls; } };
+}
+
+function makeShapeNotify({ xid, shaped, width = 255, height = 318, kind = 2 }) {
+  const event = Buffer.alloc(32);
+  event[0] = 64;
+  event[1] = kind;
+  event.writeUInt32LE(xid, 4);
+  event.writeUInt16LE(width, 12);
+  event.writeUInt16LE(height, 14);
+  event[20] = shaped;
+  return event;
+}
+
+test('X11 input shape subscribes to ShapeNotify and coalesces ShapeInput restoration when Chromium resets window regions', async () => {
+  const { ready, socket, writes } = mockX11Shape();
+  const client = await ready;
+  assert.ok(client);
+  const ringXid = 0x2000005;
+  assert.equal(client.setRectangles(ringXid, [{ x: 108, y: 139, width: 39, height: 39 }]), true);
+
+  assert.equal(writes.length, 4);
+  assert.equal(writes[2][0], 129);
+  assert.equal(writes[2][1], 6, 'sends SelectInput before the first setRectangles packet');
+  assert.equal(writes[2].readUInt32LE(4), ringXid);
+  assert.equal(writes[2][8], 1);
+  assert.equal(writes[3][0], 129);
+  assert.equal(writes[3][1], 1, 'sends ShapeRectangles right after SelectInput');
+  const selectWrites = () => writes.filter(buf => buf[0] === 129 && buf[1] === 6).length;
+  const rectWrites = () => writes.filter(buf => buf[0] === 129 && buf[1] === 1).length;
+  assert.equal(selectWrites(), 1);
+  assert.equal(rectWrites(), 1);
+
+  for (let i = 0; i < 30; i++) socket.emit('data', makeShapeNotify({ xid: ringXid, shaped: 0 }));
+  assert.equal(rectWrites(), 1, 'debounces ShapeNotify burst instead of ping-ponging synchronously');
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(rectWrites(), 2, 'coalesces burst into a single trailing ShapeInput restore');
+
+  client.setPaused(true);
+  for (let i = 0; i < 10; i++) socket.emit('data', makeShapeNotify({ xid: ringXid, shaped: 0 }));
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(rectWrites(), 2, 'suppresses ShapeInput writes while paused');
+  client.setPaused(false);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(rectWrites(), 3, 'flushes deferred ShapeInput restore once after unpausing');
+
+  socket.emit('data', makeShapeNotify({ xid: ringXid, shaped: 1, width: 39, height: 39 }));
+  await new Promise(resolve => setTimeout(resolve, 35));
+  assert.equal(rectWrites(), 3);
+
+  assert.equal(client.setRectangles(ringXid, null), true);
+  assert.equal(selectWrites(), 1, 'sends SelectInput only once per XID');
+  socket.emit('data', makeShapeNotify({ xid: ringXid, shaped: 0 }));
+  await new Promise(resolve => setTimeout(resolve, 35));
+  assert.equal(rectWrites(), 3);
+  client.close();
+});
+
+test('X11 forgetWindow cancels restores and resubscribes when an XID is reused', async t => {
+  const { ready, socket, writes } = mockX11Shape();
+  const client = await ready;
+  t.after(() => client.close());
+  const first = 31, second = 32;
+  const rectangles = [{ x: 1, y: 2, width: 3, height: 4 }];
+  const notify = xid => socket.emit('data', makeShapeNotify({ xid, shaped: 0 }));
+  client.setRectangles(first, rectangles);
+  client.setRectangles(second, rectangles);
+  notify(first);
+  notify(second);
+  client.forgetWindow(first);
+  client.forgetWindow(first);
+  notify(first);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepEqual(writes.slice(6).map(packet => packet.readUInt32LE(8)), [second]);
+
+  client.setRectangles(first, rectangles);
+  assert.equal(writes.at(-2)[1], 6, 'a reused XID gets a fresh ShapeNotify subscription');
+  client.setPaused(true);
+  notify(first);
+  client.forgetWindow(first);
+  client.setPaused(false);
+  const count = writes.length;
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(writes.length, count, 'forgetting a paused window discards its deferred shape');
+});
+
+test('X11 disconnect paths cancel restores and close the connection idempotently', async t => {
+  const restoreDelayMs = 1000;
+  const schedule = t.mock.method(globalThis, 'setTimeout');
+  const cancel = t.mock.method(globalThis, 'clearTimeout');
+  const mapClear = Map.prototype.clear;
+  const setClear = Set.prototype.clear;
+  const clearedMaps = [], clearedSets = [];
+  t.mock.method(Map.prototype, 'clear', function () {
+    clearedMaps.push([...this]);
+    mapClear.call(this);
+  });
+  t.mock.method(Set.prototype, 'clear', function () {
+    clearedSets.push([...this]);
+    setClear.call(this);
+  });
+  for (const reason of ['close', 'error', 'protocol error', 'explicit close']) {
+    const mock = mockX11Shape({ restoreDelayMs });
+    const { socket, writes } = mock;
+    const client = await mock.ready;
+    const xid = 31;
+    client.setRectangles(xid, [{ x: 1, y: 2, width: 3, height: 4 }]);
+    client.setRectangles(32, []);
+    const event = makeShapeNotify({ xid, shaped: 0 });
+    client.setPaused(true);
+    socket.emit('data', event);
+    client.setPaused(false);
+    const restore = schedule.mock.calls.at(-1);
+    assert.equal(restore.arguments[1], restoreDelayMs);
+    const mapStart = clearedMaps.length;
+    const setStart = clearedSets.length;
+
+    const frame = reason === 'protocol error' ? Buffer.alloc(32) : event;
+    socket.emit('data', frame.subarray(0, 12));
+    if (reason === 'protocol error') socket.emit('data', Buffer.concat([frame.subarray(12), event.subarray(0, 12)]));
+    else if (reason === 'close') socket.emit('close');
+    else if (reason === 'error') socket.emit('error', new Error('Connection lost'));
+    else client.close();
+
+    assert.equal(client.available, false, reason);
+    assert.ok(cancel.mock.calls.some(call => call.arguments[0] === restore.result), reason);
+    assert.deepEqual(clearedMaps.slice(mapStart), [[[xid, restore.result]], [[xid, writes[3]], [32, writes[5]]]], reason);
+    assert.deepEqual(clearedSets.slice(setStart), [[xid], [xid, 32]], reason);
+    client.setPaused(true);
+    client.setPaused(false);
+    socket.emit('data', event);
+    assert.equal(client.setRectangles(xid, []), false, reason);
+    client.close();
+    assert.equal(mock.destroyCalls, reason === 'close' ? 0 : 1, reason);
+    assert.equal(writes.length, 6, reason);
+  }
+});
+
+test('X11 input shape rejects a QueryExtension reply with trailing words', async () => {
+  const mock = mockX11Shape({ extraReplyWords: 1 });
+  assert.equal(await mock.ready, null);
+  assert.equal(mock.destroyCalls, 1);
+  assert.equal(mock.writes.length, 2);
+});
+
 test('showDockIcon hides macOS Dock by default, validates booleans, and wires Dock/Taskbar toggles', t => {
   const directory = mkdtempSync(join(tmpdir(), 'gemini-dock-toggle-'));
   t.after(() => rmSync(directory, { recursive: true }));
@@ -4989,7 +5168,11 @@ test('showDockIcon hides macOS Dock by default, validates booleans, and wires Do
   assert.match(desktopMain, /app\.dock\?\.hide\(\)/);
   assert.match(desktopMain, /app\.dock\?\.show\(\)/);
   assert.match(desktopMain, /window\.setSkipTaskbar\(!show\)/);
-  assert.match(desktopMain, /skipTaskbar: !presentation\.showDockIcon/);
+  assert.match(desktopMain, /skipTaskbar: win \|\| !presentation\.showDockIcon/);
+  assert.match(desktopMain, /createTaskbarHost\(BrowserWindow/);
+  assert.match(desktopMain, /onClick: toggleVisibility/);
+  // A macOS Dock click restores hidden overlays and leaves visible overlays alone.
+  assert.match(desktopMain, /app\.on\('activate', restore\)/);
 
   for (const lang of Object.keys(languages)) {
     assert.ok(translate(lang, 'Show Dock Icon').length > 0);
@@ -5237,6 +5420,40 @@ test('Windows overlay menus restore the taskbar icon only if it is still enabled
   assert.deepEqual(calls, [[menu, position], 'closed']);
 });
 
+test('Windows taskbar host stays minimized, toggles on click and quits on close', async () => {
+  const { EventEmitter } = await import('node:events');
+  const calls = [];
+  let created;
+  class MockWindow extends EventEmitter {
+    constructor(options) { super(); this.options = options; this.destroyed = false; created = this; }
+    minimize() { calls.push('minimize'); }
+    isDestroyed() { return this.destroyed; }
+    destroy() { this.destroyed = true; calls.push('destroy'); }
+  }
+  const host = createTaskbarHost(MockWindow, {
+    title: 'Gemini-chan', icon: 'logo.png', onClick: () => calls.push('toggle'), onClose: () => calls.push('quit')
+  });
+  assert.equal(created.options.skipTaskbar, false);
+  assert.equal(created.options.show, false);
+  assert.equal(created.options.opacity, 0);
+  assert.deepEqual(calls, ['minimize']);
+
+  created.emit('restore');
+  assert.deepEqual(calls, ['minimize', 'toggle']);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(calls, ['minimize', 'toggle', 'minimize']);
+
+  let prevented = false;
+  created.emit('close', { preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(calls.at(-1), 'quit');
+
+  host.destroy();
+  assert.equal(calls.at(-1), 'destroy');
+  created.emit('restore');
+  assert.equal(calls.at(-1), 'destroy');
+});
+
 test('desktop logger skips multiply linked files without appending or rotating', t => {
   const { runtime } = bridge(t);
   const log = join(runtime, 'desktop.log');
@@ -5459,13 +5676,19 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
         this.crashed = true;
         this.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
       }
-      isDestroyed() { return false; }
-      isVisible() { return this.visible; }
+      isDestroyed() { return Boolean(this.destroyed); }
+      isVisible() {
+        if (this.isDestroyed()) throw new Error('Native window has already been destroyed');
+        return this.visible;
+      }
       showInactive() { this.visible = true; this.emit('show'); }
       hide() { if (this.visible) { this.visible = false; this.emit('hide'); } }
       setBounds(bounds) { this.bounds = bounds; }
       getBounds() { return this.bounds; }
-      getNativeWindowHandle() { return Buffer.from([this.id, 0, 0, 0]); }
+      getNativeWindowHandle() {
+        if (this.isDestroyed()) throw new Error('Native window has already been destroyed');
+        return Buffer.from([this.id, 0, 0, 0]);
+      }
       setIgnoreMouseEvents(value) { this.ignored = value; }
       setMenuBarVisibility() {}
       setAlwaysOnTop() {}
@@ -5484,7 +5707,13 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
   const electronUrl = 'data:text/javascript,' + encodeURIComponent(electron);
   const shapeUrl = 'data:text/javascript,' + encodeURIComponent(`
     export async function connectX11InputShape() {
-      return { available: true, setRectangles: () => true, close() {} };
+      return {
+        available: true,
+        setRectangles: () => true,
+        forgetWindow(xid) { globalThis.forgottenXid = xid; },
+        setPaused(paused) { globalThis.shapePaused = paused; },
+        close() {}
+      };
     }
   `);
   const loader = `
@@ -5805,6 +6034,253 @@ test('drag IPC keeps the gesture latched after an out-and-back move and ignores 
     quota.send('drag-start', point);
     assert.equal(quota.invoke('drag-end', { x: 651, y: 407 }), true);
     assert.deepEqual(readUnifiedConfig().quotaRingPosition, { x: 651, y: 407 });
+  `);
+});
+
+test('Linux X11 drag uses host cursor without coordinate feedback, throttles moves, keeps constant bounds, and locks side mid-drag', t => {
+  runDesktopMain(t, { side: 'left', scale: 0.6, characterPosition: { x: 600, y: 300 } }, `
+    assert.equal(cat.invoke('init').hostDragCursor, true);
+    assert.equal(cat.messages.get('pet:update').side, 'left');
+
+    let setBoundsCalls = 0;
+    const seenSizes = new Set();
+    const origSetBounds = cat.setBounds.bind(cat);
+    cat.setPosition = () => { throw new Error('must not call setPosition on X11 fractional scaling'); };
+    cat.setBounds = bounds => {
+      setBoundsCalls++;
+      seenSizes.add(bounds.width + 'x' + bounds.height);
+      const stale = cat.bounds ?? bounds;
+      origSetBounds({ x: stale.x, y: stale.y, width: bounds.width + 1, height: bounds.height + 1 });
+      queueMicrotask(() => {
+        origSetBounds({ x: bounds.x + 1, y: bounds.y, width: bounds.width + 1, height: bounds.height + 1 });
+      });
+    };
+
+    screen.point = { x: 600, y: 300 };
+    cat.send('drag-start', { x: 600, y: 300 });
+
+    for (let i = 1; i <= 20; i++) {
+      screen.point = { x: 600 - Math.round(560 * i / 20), y: 300 };
+      cat.send('drag-move');
+    }
+    assert.equal(globalThis.shapePaused, true, 'pauses ShapeNotify auto-restore during active drag');
+    assert.ok(setBoundsCalls <= 2, 'coalesces rapid drag-move burst within frame interval');
+    assert.deepEqual([...seenSizes], ['384x192'], 'keeps requested DIP size constant without fractional getBounds inflation');
+    assert.equal(cat.messages.get('pet:update').side, 'left', 'keeps layout side locked mid-drag to prevent 150px origin oscillation');
+
+    // Fast release while a throttled drag-move is pending immediately flushes the live release cursor.
+    screen.point = { x: 40, y: 312 };
+    cat.send('drag-move');
+    assert.equal(await cat.invoke('drag-end'), true);
+    assert.equal(globalThis.shapePaused, false, 'resumes ShapeNotify after drag finishes');
+    assert.deepEqual(readUnifiedConfig().characterPosition, { x: 46, y: 312 });
+    assert.equal(cat.messages.get('pet:update').side, 'right', 'flips layout side cleanly once on drop near left edge');
+
+    // Drag cancellation mid-drag clears pending throttle timer and unpauses ShapeNotify.
+    screen.point = { x: 46, y: 312 };
+    cat.send('drag-start', { x: 46, y: 312 });
+    screen.point = { x: 220, y: 312 };
+    cat.send('drag-move');
+    screen.point = { x: 260, y: 312 };
+    cat.send('drag-move');
+    assert.equal(globalThis.shapePaused, true);
+    cat.send('drag-cancel');
+    assert.equal(globalThis.shapePaused, false, 'resumes ShapeNotify on drag cancellation');
+    const callsAfterCancel = setBoundsCalls;
+    await delay(100);
+    assert.equal(setBoundsCalls, callsAfterCancel, 'ignores 1-DIP fractional rounding and fires no extra setBounds');
+
+    // Bounded post-drag WM-clamp calibration realigns ring layout & cache once without re-calling setBounds.
+    let quotaSetBoundsCalls = 0;
+    const origQuotaSetBounds = quota.setBounds.bind(quota);
+    quota.setBounds = bounds => {
+      quotaSetBoundsCalls++;
+      const stale = quota.bounds ?? bounds;
+      origQuotaSetBounds({ x: stale.x, y: stale.y, width: bounds.width + 1, height: bounds.height + 1 });
+      queueMicrotask(() => {
+        // Simulate WM panel strut clamping the window upward by 30 DIPs.
+        origQuotaSetBounds({ x: bounds.x, y: bounds.y - 30, width: bounds.width + 1, height: bounds.height + 1 });
+      });
+    };
+    const qStart = { x: 500, y: 500 };
+    screen.point = qStart;
+    quota.send('drag-start', qStart);
+    screen.point = { x: 520, y: 540 };
+    quota.send('drag-move');
+    assert.equal(await quota.invoke('drag-end'), true);
+    const beforeCalibrateRingY = quota.messages.get('pet:ring-layout').y;
+    const callsBeforeCalibrate = quotaSetBoundsCalls;
+    await eventually(() => quota.messages.get('pet:ring-layout').y === beforeCalibrateRingY + 30 / quota.scale);
+    assert.equal(quotaSetBoundsCalls, callsBeforeCalibrate, 'post-drag WM calibration is bounded and does not re-issue setBounds');
+  `);
+
+  runDesktopMain(t, { side: 'left', scale: 0.6, characterPosition: { x: 600, y: 300 } }, `
+    assert.equal(cat.invoke('init').hostDragCursor, false);
+    cat.send('drag-start', { x: 600, y: 300 });
+    cat.send('drag-move', { x: 40, y: 300 });
+    assert.equal(cat.messages.get('pet:update').side, 'right', 'preserves immediate mid-drag side flip on non-Linux platforms');
+    assert.equal(await cat.invoke('drag-end', { x: 40, y: 300 }), true);
+  `, {}, `Object.defineProperty(process, 'platform', { value: 'win32' });`);
+});
+
+test('X11 ring calibration survives a stationary pet press and drag cancellation without moving windows', t => {
+  runDesktopMain(t, { scale: 1, showPet: true, showQuotaRing: true }, `
+    await delay(100);
+    const counts = new Map();
+    for (const overlay of windows.values()) {
+      const setBounds = overlay.setBounds.bind(overlay);
+      counts.set(overlay.kind, 0);
+      overlay.setBounds = bounds => {
+        counts.set(overlay.kind, counts.get(overlay.kind) + 1);
+        setBounds(bounds);
+        if (overlay === quota) queueMicrotask(() => { quota.bounds = { ...bounds, y: bounds.y - 30 }; });
+      };
+    }
+    let boundsReads = 0;
+    const getBounds = quota.getBounds.bind(quota);
+    const send = quota.webContents.send;
+    const layouts = [];
+    quota.getBounds = () => { boundsReads++; return getBounds(); };
+    quota.webContents.send = (name, value) => {
+      if (name === 'pet:ring-layout') layouts.push(value);
+      send(name, value);
+    };
+
+    for (const cancel of [false, true]) {
+      const start = { x: 500, y: 500 };
+      screen.point = start;
+      quota.send('drag-start', start);
+      screen.point = { x: cancel ? 620 : 560, y: 540 };
+      quota.send('drag-move');
+      assert.equal(await quota.invoke('drag-end'), true);
+      const before = quota.messages.get('pet:ring-layout');
+      const priorWrites = [...counts];
+      const priorReads = boundsReads;
+      const priorLayouts = layouts.length;
+      quota.send('hit-regions', [{ x: before.x, y: before.y, width: 10, height: 10 }]);
+      const point = { x: quota.bounds.x + before.x + 5, y: quota.bounds.y + before.y + 5 };
+      screen.point = point;
+      cat.send('drag-start', point);
+      await delay(120);
+      assert.equal(quota.ignored, true, 'hit testing still uses the pre-calibration origin');
+      assert.equal(boundsReads, priorReads);
+      assert.equal(layouts.length, priorLayouts);
+
+      if (cancel) cat.send('drag-cancel');
+      else assert.equal(await cat.invoke('drag-end', point), false);
+      await eventually(() => layouts.length > priorLayouts);
+      await delay(100);
+      assert.deepEqual(layouts.slice(priorLayouts), [{ x: before.x, y: before.y + 30 / quota.scale }]);
+      assert.equal(quota.ignored, false, 'hit testing uses the calibrated origin');
+      assert.equal(boundsReads, priorReads + 1);
+      assert.deepEqual([...counts], priorWrites);
+    }
+  `, {}, `process.env.XDG_SESSION_TYPE = 'x11'; delete process.env.WAYLAND_DISPLAY;`);
+});
+
+test('Windows sends ring layouts on display changes even if ring centers stay fixed', t => {
+  runDesktopMain(t, { showQuotaRing: true, showContextRing: true }, `
+    for (const overlay of [quota, context]) {
+      const previous = overlay.invoke('init').ring;
+      assert.ok(previous);
+      overlay.messages.delete('pet:ring-layout');
+      screen.emit('display-metrics-changed');
+      assert.deepEqual(overlay.messages.get('pet:ring-layout'), previous);
+    }
+  `, {}, `Object.defineProperty(process, 'platform', { value: 'win32' });`);
+});
+
+test('X11 ring calibration resumes once after hiding and restoring overlays with the shortcut', t => {
+  runDesktopMain(t, { scale: 1, showPet: true, showQuotaRing: true }, `
+    await delay(100);
+    let boundsWrites = 0;
+    let boundsReads = 0;
+    for (const overlay of windows.values()) {
+      const setBounds = overlay.setBounds.bind(overlay);
+      overlay.setBounds = bounds => {
+        boundsWrites++;
+        setBounds(bounds);
+        if (overlay === quota) queueMicrotask(() => { quota.bounds = { ...bounds, y: bounds.y - 30 }; });
+      };
+    }
+    quota.getBounds = () => { boundsReads++; return quota.bounds; };
+    const start = { x: 500, y: 500 };
+    screen.point = start;
+    quota.send('drag-start', start);
+    screen.point = { x: 560, y: 540 };
+    quota.send('drag-move');
+    assert.equal(await quota.invoke('drag-end'), true);
+    const before = quota.messages.get('pet:ring-layout');
+    const writesAfterDrop = boundsWrites;
+    const readsAfterDrop = boundsReads;
+    screen.point = { x: quota.bounds.x + before.x + 5, y: quota.bounds.y + before.y + 5 };
+    quota.send('hit-regions', [{ x: before.x, y: before.y, width: 10, height: 10 }]);
+    assert.equal(quota.ignored, true);
+
+    globalShortcut.toggle();
+    assert.equal(quota.visible, false);
+    await delay(120);
+    assert.equal(boundsReads, readsAfterDrop);
+    assert.deepEqual(quota.messages.get('pet:ring-layout'), before);
+
+    globalShortcut.toggle();
+    assert.equal(quota.visible, true);
+    assert.equal(boundsReads, readsAfterDrop);
+    await eventually(() => quota.messages.get('pet:ring-layout').y === before.y + 30);
+    await delay(100);
+    assert.deepEqual(quota.messages.get('pet:ring-layout'), { x: before.x, y: before.y + 30 });
+    assert.equal(quota.ignored, false);
+    assert.equal(boundsReads, readsAfterDrop + 1);
+    assert.equal(boundsWrites, writesAfterDrop);
+  `, {}, `process.env.XDG_SESSION_TYPE = 'x11'; delete process.env.WAYLAND_DISPLAY;`);
+});
+
+test('closing an X11 overlay releases its cached native window ID', t => {
+  runDesktopMain(t, { showQuotaRing: true }, `
+    quota.destroyed = true;
+    quota.visible = false;
+    quota.emit('closed');
+    assert.equal(globalThis.forgottenXid, quota.id);
+  `);
+});
+
+test('closing an X11 ring during movement cancels the drag and lets the pet start a new drag', t => {
+  runDesktopMain(t, { showPet: true, showQuotaRing: true, showContextRing: true }, `
+    await delay(100);
+    const savedQuota = readUnifiedConfig().quotaRingPosition;
+    const start = { x: 500, y: 500 };
+    screen.point = start;
+    context.send('drag-start', start);
+    screen.point = { x: 560, y: 540 };
+    context.send('drag-move');
+    assert.equal(await context.invoke('drag-end'), true);
+    let contextReads = 0;
+    context.getBounds = () => { contextReads++; return context.bounds; };
+
+    screen.point = start;
+    quota.send('drag-start', start);
+    screen.point = { x: 570, y: 550 };
+    quota.send('drag-move');
+    screen.point = { x: 600, y: 580 };
+    quota.send('drag-move');
+    assert.equal(globalThis.shapePaused, true);
+    quota.destroyed = true;
+    quota.visible = false;
+    quota.getBounds = quota.setBounds = () => assert.fail('The destroyed ring was laid out');
+    quota.emit('closed');
+    assert.equal(globalThis.shapePaused, false);
+    assert.deepEqual(readUnifiedConfig().quotaRingPosition, savedQuota);
+    await eventually(() => contextReads === 1);
+
+    assert.equal(cat.visible, true);
+    screen.point = start;
+    cat.send('drag-start', start);
+    screen.point = { x: 620, y: 560 };
+    cat.send('drag-move');
+    assert.equal(globalThis.shapePaused, true);
+    assert.equal(await cat.invoke('drag-end'), true);
+    assert.equal(globalThis.shapePaused, false);
+    assert.deepEqual(readUnifiedConfig().quotaRingPosition, savedQuota);
   `);
 });
 
