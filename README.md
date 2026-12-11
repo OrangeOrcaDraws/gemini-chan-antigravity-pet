@@ -148,7 +148,7 @@ Both rings are 52 CSS pixels across at normal size. Each shows one main reading 
 | `running` | Playtime with the feather wand or yarn ball. |
 | `done` | A short turn finishes successfully. |
 | `error` | A tool fails or the turn stops early. |
-| `low_quota` | The bound model pool has less than 25% remaining and the agent is idle and awake. |
+| `low_quota` | An occasional one-shot reminder while idle and awake when the bound model pool is below 20%. |
 | `petting` | You left-click Gemini-chan. |
 | `pout_turn` | Three quick taps while she works, or five within six seconds while she is idle. |
 | `reset_hype` | A previously low model pool refills to 90% or more. |
@@ -166,7 +166,7 @@ Both rings are 52 CSS pixels across at normal size. Each shows one main reading 
 | `planet_flick` | She flicks a tiny orbiting planet during a quiet break. |
 | `pet_nuzzle` | She nuzzles your hand as a headpat reaction. |
 | `head_tilt_wait` | She tilts her head and listens while waiting. |
-| `quota_half` | She checks the star jar while the bound pool is between 25% and 50%. |
+| `quota_half` | She checks the star jar while the bound pool is at 20%–50% (inclusive). |
 
 The sidebar and desktop pet cycle through four related poses about every five seconds during sustained thinking, searching, reading, coding, or terminal work. Repeated calls in the same category keep the cycle going silently. Switching work categories gives the current pose at least 2.8 seconds on screen. After a tool error, Crunching has a single five-second recovery window, then the current work cycle resumes.
 

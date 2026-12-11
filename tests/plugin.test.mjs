@@ -23,7 +23,7 @@ import { desktopMask, desktopPositionKeys, desktopScales, displayKeys, readActiv
 import { actionLabel, contextTooltip, languages, normalizeLanguage, t as translate } from '../sidecars/gemini_chan/i18n.mjs';
 import { completionCue, createSoundPlayer, soundForAction } from '../sidecars/gemini_chan/sfx.mjs';
 import { createQuotePicker, mergeLocalizedQuotes, mergeQuotes } from '../sidecars/gemini_chan/quotes.mjs';
-import { boundQuotaTier, emptyQuota, parseQuota, quotaPool, quotaSignals, quotaSnapshotMaxAgeMs } from '../sidecars/gemini_chan/quota.mjs';
+import { boundQuotaTier, emptyQuota, lowQuotaThreshold, parseQuota, quotaPool, quotaSignals, quotaSnapshotMaxAgeMs } from '../sidecars/gemini_chan/quota.mjs';
 import { fetchAgyQuota, resolveAgyExecutable } from '../sidecars/gemini_chan/quota-client.mjs';
 import { formatCountdown, formatPercent, normalizeWeeklyQuotaDays, normalizeWeeklyQuotaSegments, quotaMeterCopy, renderQuotaMeter, weeklyQuotaMeter } from '../sidecars/gemini_chan/quota-format.mjs';
 import { characterPack, createAntigravityAdapter } from '../desktop/adapters/antigravity.mjs';
@@ -761,10 +761,10 @@ test('all 37 actions declare valid groups, frames and bubble styles', () => {
   assert.deepEqual(actions.slice(originalIds.length).map(({ id, group, label, icon }) => [id, group, label, icon]),
     additions);
   assert.deepEqual(actions.filter(action => action.idleAmbient).map(action => action.id),
-    ['reading', 'coffee', 'proud', 'music', 'waiting', 'magic', 'spin', 'wave', 'notes', 'edge_peek',
+    ['reading', 'low_quota', 'coffee', 'proud', 'music', 'waiting', 'magic', 'spin', 'wave', 'notes', 'edge_peek',
       ...routineActionIds.filter(id => id !== 'pet_nuzzle')]);
   assert.deepEqual(actions.filter(action => action.oneShot).map(action => action.id),
-    ['spin', 'wave', 'eat_tokens', 'pout_turn', ...routineActionIds]);
+    ['low_quota', 'spin', 'wave', 'eat_tokens', 'pout_turn', ...routineActionIds]);
   const styles = {
     thinking: 'thought', sleeping: 'thought', error: 'burst', reset_hype: 'burst',
     sweat: 'burst', proud: 'burst', magic: 'burst', petting: 'love', wave: 'love', brainstorm: 'thought', dangling: 'burst', eat_tokens: 'love', pout_turn: 'burst',
@@ -774,7 +774,7 @@ test('all 37 actions declare valid groups, frames and bubble styles', () => {
     if (index < originalIds.length) assert.equal(action.group, index < 6 ? 'work' : 'reaction');
     assert.ok(action.label && action.icon);
     assert.equal(action.frameMs, 450);
-    const fallbackId = fallbacks[action.id] ?? (action.oneShot ? 'idle' : action.id);
+    const fallbackId = fallbacks[action.id] ?? (action.oneShot && action.id !== 'low_quota' ? 'idle' : action.id);
     assert.deepEqual(action.frames, [fallbackId + '_01.png', fallbackId + '_02.png']);
     assert.equal(action.bubbleStyle, styles[action.id] || 'speech');
     for (const frame of action.frames) {
@@ -958,13 +958,13 @@ test('ambient and idle bags avoid shared lines in consecutive draws', () => {
 test('Auto idle rotates briefly, naps at five minutes and wakes with activity', () => {
   const idle = createIdleCycle(actions, () => 0);
   const activity = 100;
-  assert.equal(idle(activity + 5_999, activity, true, false), 'idle');
-  assert.equal(idle(activity + 6_000, activity, true, false), 'reading');
-  assert.equal(idle(activity + 14_000, activity, true, false), 'idle');
-  assert.equal(idle(activity + 98_000, activity, false, false), 'idle');
-  assert.equal(idle(activity + 299_999, activity, true, true), 'low_quota');
-  assert.equal(idle(activity + 300_000, activity, false, false), 'sleeping');
-  assert.equal(idle(activity + 300_001, activity + 300_001, true, false), 'idle');
+  assert.equal(idle(activity + 5_999, activity, true), 'idle');
+  assert.equal(idle(activity + 6_000, activity, true), 'reading');
+  assert.equal(idle(activity + 14_000, activity, true), 'idle');
+  assert.equal(idle(activity + 98_000, activity, false), 'idle');
+  assert.equal(idle(activity + 299_999, activity, false, { quotaTier: 'low' }), 'idle');
+  assert.equal(idle(activity + 300_000, activity, false), 'sleeping');
+  assert.equal(idle(activity + 300_001, activity + 300_001, true), 'idle');
 });
 
 test('sidecar ambient video ends on its receipt or the fallback deadline', () => {
@@ -972,19 +972,19 @@ test('sidecar ambient video ends on its receipt or the fallback deadline', () =>
     const cycle = () => createIdleCycle(actions.filter(action => action.id === id)
       .map(action => ({ ...action, video: id + '.webm' })), () => 0);
     const idle = cycle();
-    assert.equal(idle(6_000, 0, true, false), id);
-    assert.equal(idle(6_000 + clipTimeoutMs - 1, 0, true, false), id);
-    assert.equal(idle(6_000 + clipTimeoutMs, 0, true, false), 'idle');
+    assert.equal(idle(6_000, 0, true), id);
+    assert.equal(idle(6_000 + clipTimeoutMs - 1, 0, true), id);
+    assert.equal(idle(6_000 + clipTimeoutMs, 0, true), 'idle');
     const ended = cycle();
-    assert.equal(ended(6_000, 0, true, false), id);
+    assert.equal(ended(6_000, 0, true), id);
     const token = ended.clipKey(id);
     assert.ok(token);
     ended.finish(id, 10_999, token - 1);
-    assert.equal(ended(10_999, 0, true, false), id);
+    assert.equal(ended(10_999, 0, true), id);
     ended.finish(id, 11_000, token);
-    assert.equal(ended(11_000, 0, true, false), 'idle');
-    assert.equal(ended(16_999, 0, true, false), 'idle');
-    assert.equal(ended(17_000, 0, true, false), id);
+    assert.equal(ended(11_000, 0, true), 'idle');
+    assert.equal(ended(16_999, 0, true), 'idle');
+    assert.equal(ended(17_000, 0, true), id);
   }
 });
 
@@ -1389,9 +1389,15 @@ test('desktop adapter follows atomic hook writes and tracks fresh quota snapshot
   }));
   writeQuota(0.32);
   assert.equal(desktop.snapshot(false).quotaAlert, undefined);
+  writeQuota(0.2);
+  const edge = desktop.snapshot(false);
+  assert.equal(edge.quotaTier, 'half');
+  assert.equal(edge.quotaLow, false);
+  assert.equal(edge.quotaAlert, undefined);
   writeQuota(0.125);
   const low = desktop.snapshot(false);
-  assert.equal(low.state, 'low_quota');
+  assert.equal(low.state, 'idle');
+  assert.equal(low.quotaLow, true);
   assert.deepEqual(low.primaryPool, { name: 'Gemini · 5h', fraction: 0.125, resetTime });
   assert.deepEqual(low.quotaAlert, { pool: low.primaryPool, percent: '13%' });
   assert.equal(desktop.snapshot(false).quotaAlert, undefined);
@@ -1836,7 +1842,7 @@ test('sidecar hydrates cached quota, retains fresh readings on transient CLI fai
     let releaseFirst;
     const firstGate = new Promise(resolve => { releaseFirst = resolve; });
     const readings = [
-      async () => { await firstGate; return { available: true, windows: { gemini5h: { fraction: 0.22, resetTime: null } } }; },
+      async () => { await firstGate; return { available: true, windows: { gemini5h: { fraction: 0.18, resetTime: null } } }; },
       async () => ({ available: true, windows: { gemini5h: { fraction: 0.96, resetTime: null } } })
     ];
     globalThis.mockQuota = () => {
@@ -1932,11 +1938,11 @@ test('quota snapshots write changes while stopped and keep heartbeats while Elec
     tick();
     assert.deepEqual(snapshot(), stopped);
 
-    globalThis.mockQuota = { available: true, windows: { gemini5h: { fraction: 0.20, resetTime: null } } };
+    globalThis.mockQuota = { available: true, windows: { gemini5h: { fraction: 0.19, resetTime: null } } };
     await refresh({});
     const low = snapshot();
     assert.ok(low.quotaUpdatedAt > initial.quotaUpdatedAt);
-    assert.equal(low.quota.windows.gemini5h.fraction, 0.20);
+    assert.equal(low.quota.windows.gemini5h.fraction, 0.19);
     globalThis.advanceClock += 1000;
     globalThis.mockQuota = { available: true, windows: { gemini5h: { fraction: 0.95, resetTime: null } } };
     await refresh({});
@@ -2151,12 +2157,13 @@ test('a GUI-launched agy wrapper finds Node beside itself with a minimal PATH', 
   assert.equal((await fetchAgyQuota({ env: { PATH: bin }, home: runtime, runFile })).available, true);
 });
 
-test('quota alarms fire below 25% and only matching pools can trigger a refill', () => {
-  const below = parseQuota(usagePayload({ buckets: [usageBucket('gemini-5h', 0.249)] }));
-  const edge = parseQuota(usagePayload({ buckets: [usageBucket('gemini-5h', 0.25)] }));
+test('quota alarms fire below 20% and only matching pools can trigger a refill', () => {
+  const below = parseQuota(usagePayload({ buckets: [usageBucket('gemini-5h', 0.199)] }));
+  const edge = parseQuota(usagePayload({ buckets: [usageBucket('gemini-5h', 0.2)] }));
   const almostReset = parseQuota(usagePayload({ buckets: [usageBucket('gemini-5h', 0.899)] }));
   const reset = parseQuota(usagePayload({ buckets: [usageBucket('gemini-5h', 0.9)] }));
   const otherPool = parseQuota(usagePayload({ buckets: [usageBucket('3p-5h', 1)] }));
+  assert.deepEqual(quotaSignals(emptyQuota, edge), { low: false, reset: false });
   assert.deepEqual(quotaSignals(emptyQuota, below), { low: true, reset: false });
   assert.deepEqual(quotaSignals(below, almostReset), { low: false, reset: false });
   assert.deepEqual(quotaSignals(below, reset), { low: false, reset: true });
@@ -2651,8 +2658,8 @@ test('quiet task bubbles preserve new turns, completions, errors and quota along
   assert.deepEqual(call('error', 3600, { eventId: 'err', quotaLow: true }), { id: 'low_quota' });
   assert.deepEqual(call('error', 4800, { eventId: 'err-again', quotaLow: true }), { id: 'error' });
   assert.deepEqual(call('proud', 6000, { eventId: 'finish' }), { id: 'proud' });
-  assert.deepEqual(call('idle', 7200, { quotaAlert: '20%', quotaLow: true }), { id: 'low_quota', text: '20%' });
-  assert.equal(call('idle', 7400, { quotaAlert: '20%', quotaLow: true }), null);
+  assert.deepEqual(call('idle', 7200, { quotaAlert: '19%', quotaLow: true }), { id: 'low_quota', text: '19%' });
+  assert.equal(call('idle', 7400, { quotaAlert: '19%', quotaLow: true }), null);
   assert.deepEqual(call('idle', 7600, { quotaAlert: '10%', quotaLow: true }), { id: 'low_quota', text: '10%' });
 });
 
@@ -5863,7 +5870,7 @@ test('desktop quota SVG masks both arcs and places the guide on the matching rad
     removeAttribute(key) { this.attrs.delete(key); },
     toggleAttribute(key, value) { if (value) this.setAttribute(key, ''); else this.removeAttribute(key); }
   });
-  const quotaRingArcs = element(), quotaRingCuts = element(), quotaRingGuide = element();
+  const quotaRing = element(), quotaRingArcs = element(), quotaRingCuts = element(), quotaRingGuide = element();
   const source = readFileSync(join(root, 'desktop/renderer.js'), 'utf8');
   const renderRing = source.slice(source.indexOf('function renderQuotaRing('), source.indexOf('function renderContextRing('));
   const now = +new Date(2026, 11, 9, 12);
@@ -5873,7 +5880,7 @@ test('desktop quota SVG masks both arcs and places the guide on the matching rad
   };
   const render = runInNewContext(`let quotaRingSegments; ${renderRing}; renderQuotaRing`, {
     state, quotaRingArcs, quotaRingCuts, quotaRingGuide, quotaValue: {}, quotaLabel: {},
-    quotaRing: element(), quotaProgress: element(), formatPercent, quotaMeterCopy,
+    quotaRing, quotaProgress: element(), formatPercent, quotaMeterCopy, lowQuotaThreshold,
     label: (key, values) => translate('en', key, values), quotaName: (_lang, name) => name,
     weeklyQuotaMeter: (pool, config) => weeklyQuotaMeter(pool, config, now)
   });
@@ -5886,7 +5893,10 @@ test('desktop quota SVG masks both arcs and places the guide on the matching rad
   assert.equal(quotaRingGuide.attrs.get('transform'), 'rotate(216 20 20)');
 
   state.quotaResetTime = new Date(2026, 11, 9, 19).toISOString();
+  render(true, 0.199);
+  assert.equal(quotaRing.attrs.has('data-low'), true);
   render(true, 0.2);
+  assert.equal(quotaRing.attrs.has('data-low'), false);
   assert.equal(quotaRingGuide.attrs.has('hidden'), true);
   assert.equal(quotaRingArcs.attrs.has('mask'), true);
   state.weeklyQuotaDays = [3];
@@ -6738,7 +6748,7 @@ test('desktop serves only allowlisted skin media via the registered protocol and
   `);
 });
 
-test('only the bound quota pool controls the low-quota pose in Desktop and Sidecar', t => {
+test('only the bound pool triggers low-quota warnings while both surfaces stay idle', t => {
   const { runtime } = bridge(t);
   const quotaFile = join(runtime, 'quota-snapshot.json');
   const now = Date.now();
@@ -6747,13 +6757,15 @@ test('only the bound quota pool controls the low-quota pose in Desktop and Sidec
   const desktop = createAntigravityAdapter(loadCharacter({ ...characterPack, customQuotesPath: undefined }), {
     stateFile: join(runtime, 'state.json'), quotaFile, clock: () => now
   });
-  assert.equal(desktop.snapshot(false, 'gemini:5h', false).state, 'idle');
-  assert.equal(desktop.snapshot(false, 'claude:5h', false).state, 'low_quota');
-  assert.equal(desktop.snapshot(false, 'claude:weekly', false).state, 'idle');
+  for (const [pool, low] of [['gemini:5h', false], ['claude:5h', true], ['claude:weekly', false]]) {
+    const snapshot = desktop.snapshot(false, pool, false);
+    assert.equal(snapshot.state, 'idle');
+    assert.equal(snapshot.quotaLow, low);
+  }
   assert.deepEqual(boundQuotaTier(quota, 'claude:weekly'), { tier: 'normal', low: false, fraction: null });
 
   for (const [fraction, tier, low] of [[0, 'empty', true], [0.099, 'critical', true], [0.1, 'low', true],
-    [0.249, 'low', true], [0.25, 'half', false], [0.5, 'half', false], [0.501, 'normal', false]]) {
+    [0.199, 'low', true], [0.2, 'half', false], [0.5, 'half', false], [0.501, 'normal', false]]) {
     assert.deepEqual(boundQuotaTier({ available: true, windows: { gemini5h: { fraction } } }, 'gemini:5h'),
       { tier, low, fraction, poolLabel: 'Gemini · 5h' });
   }
@@ -6762,11 +6774,18 @@ test('only the bound quota pool controls the low-quota pose in Desktop and Sidec
     const state = routes.get('GET /api/state');
     assert.equal(state().state, 'idle');
     setQuotaSelection('claude:5h');
-    assert.equal(state().state, 'low_quota');
+    const low = state();
+    assert.equal(low.state, 'idle');
+    assert.equal(low.notice.action, 'low_quota');
     setQuotaSelection('claude:weekly');
     assert.equal(state().state, 'idle');
+    const preview = routes.get('POST /api/action')({ action: 'low_quota' });
+    assert.equal(preview.state, 'low_quota');
+    assert.ok(preview.oneShotToken);
+    assert.equal(routes.get('POST /api/action/finished')({ token: preview.oneShotToken }).state, 'idle');
   `, { beforeImport: `
     const { quotaSnapshotPath } = await import('./scripts/runtime-paths.mjs');
+    Date.now = () => new Date(2026, 11, 8, 15).getTime();
     writeJson(quotaSnapshotPath, { quota: ${JSON.stringify(quota)}, updatedAt: Date.now(), quotaUpdatedAt: Date.now() });
   ` });
 });

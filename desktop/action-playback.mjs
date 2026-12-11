@@ -32,7 +32,9 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
   function setActions(actions) {
     const ambientActions = actions.filter(action => action.idleAmbient);
     const videoActions = ambientActions.filter(action => action.video);
-    choices = videoActions.length ? videoActions : ambientActions;
+    choices = videoActions.length
+      ? ambientActions.filter(action => action.video || action.id === 'low_quota')
+      : ambientActions;
     // Keep the edge candidate first so the low end of the draw favors peeking near the edge.
     choices = [...choices.filter(action => action.id === 'edge_peek'), ...choices.filter(action => action.id !== 'edge_peek')];
     availableActionIds = new Set(actions.map(action => action.id));
@@ -45,8 +47,6 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
   let token = 0;
   let hookToken;
   let sleepEdgeToken;
-  let warningCycles = 0;
-  let idleBase;
   const sleepEdges = createSleepEdges();
 
   function clearAmbient() {
@@ -103,7 +103,7 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
       if (state === 'error' && preview?.token) preview = undefined;
       routine ??= evaluateRoutine(new Date(now));
       const canRest = canIdle && !settings.lockAction && !this.selected && !hasActiveWork && !recovering &&
-        !hookOneShotToken && ['idle', 'low_quota', 'sleeping'].includes(state);
+        !hookOneShotToken && ['idle', 'sleeping'].includes(state);
       const sleepEdge = sleepEdges(state, { routine, hasActiveWork, availableActionIds,
         eligible: canRest && allowSleepEdge });
       if (sleepEdge) {
@@ -114,24 +114,12 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
 
       if (!canRest || state === 'sleeping' || pose !== state || !choices.length) {
         clearAmbient();
-        idleBase = undefined;
         if (!this.selected) hookToken = hookOneShotToken;
         return this.selected ?? pose;
-      }
-      if (idleBase !== state) {
-        clearAmbient();
-        warningCycles = 0;
-        idleBase = state;
       }
       if (ambient && (now >= ambient.until || activityHookAt > ambient.startedAt)) clearAmbient();
       nextAmbientAt ??= now + quietPeriod(random);
       if (!ambient && now >= nextAmbientAt) {
-        if (state === 'low_quota' && warningCycles < 2) {
-          warningCycles++;
-          nextAmbientAt = now + quietPeriod(random);
-          return pose;
-        }
-        warningCycles = 0;
         const action = pickRoutineAmbient(choices, { routine, nearEdge, quotaTier, lastActionId: lastAmbient }, random);
         if (!action) {
           nextAmbientAt = now + quietPeriod(random);

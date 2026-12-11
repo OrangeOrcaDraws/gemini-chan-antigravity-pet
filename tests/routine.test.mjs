@@ -58,11 +58,18 @@ test('routine ambient weights use only the current pool and respect context', ()
   }
   assertWeight(routineAt(15), 'edge_peek', 4, { nearEdge: true });
   assertWeight(routineAt(15), 'quota_half', 3, { quotaTier: 'half' });
+  for (const quotaTier of ['low', 'critical', 'empty']) {
+    assertWeight(routineAt(15), 'low_quota', 1.5, { quotaTier });
+  }
   const pick = (ids, flags = {}) => pickRoutineAmbient(makeActions(...ids), { routine: routineAt(6), ...flags }, () => 0)?.id;
   assert.equal(pick(['edge_peek', 'quota_half', 'pet_nuzzle', 'coffee'], { quotaTier: 'low' }), 'coffee');
   assert.equal(pick(['coffee', 'planet_flick', 'head_tilt_wait'], { lastActionId: 'coffee' }), 'planet_flick');
   assert.equal(pick(['head_tilt_wait']), 'head_tilt_wait');
   assert.equal(pick(['coffee'], { lastActionId: 'coffee', quotaTier: 'half' }), 'coffee');
+  assert.equal(pick(['low_quota'], { quotaTier: 'empty', lastActionId: 'low_quota' }), undefined);
+  for (const quotaTier of ['half', 'normal', undefined]) {
+    assert.equal(pick(['low_quota'], { quotaTier }), undefined);
+  }
   assert.equal(pick([]), undefined);
 });
 
@@ -146,30 +153,43 @@ test('the daily greeting claim survives recreated dispatchers on each surface', 
   }
 });
 
-test('low bound quota leaves two idle cycles between routine clips on both surfaces', () => {
+test('both surfaces play low-quota reminders once and return to idle between clips', () => {
   const low = boundQuotaTier({ available: true, windows: {
-    claude5h: { fraction: 0.24 }, gemini5h: { fraction: 0.9 }
+    claude5h: { fraction: 0.19 }, gemini5h: { fraction: 0.9 }
   } }, 'claude:5h');
   assert.equal(low.low, true);
-  const actions = makeActions('morning_stretch');
+  // Exercise the fallback even when the desktop prefers video ambient actions.
+  const actions = [{ id: 'low_quota', idleAmbient: true, oneShot: true }, ...makeActions('morning_stretch')];
   const start = +local(6);
   let now = start;
   const sidebar = createIdleCycle(actions, () => 0);
   const desktop = createActionPlayback({}, () => now, { actions, random: () => 0 });
   const assertBoth = (elapsed, id) => {
     now = start + elapsed;
-    assert.equal(sidebar(now, start, true, low.low, { quotaTier: low.tier }), id);
-    assert.equal(desktop.resolve({ state: 'low_quota', quotaTier: low.tier }), id);
+    assert.equal(sidebar(now, start, true, { quotaTier: low.tier }), id);
+    assert.equal(desktop.resolve({ state: 'idle', quotaTier: low.tier }), id);
   };
-  for (const elapsed of [0, 6000, 12_000]) assertBoth(elapsed, 'low_quota');
-  assertBoth(18_000, 'morning_stretch');
+  assertBoth(0, 'idle');
+  assertBoth(5999, 'idle');
+  assertBoth(6000, 'low_quota');
+  assert.ok(sidebar.clipKey('low_quota'));
+  sidebar.finish('low_quota', now);
+  assert.ok(desktop.finishOneShot(desktop.oneShotToken));
+  assertBoth(6000, 'idle');
+  assertBoth(11_999, 'idle');
+  assertBoth(12_000, 'morning_stretch');
   sidebar.finish('morning_stretch', now);
   assert.ok(desktop.finishOneShot(desktop.oneShotToken));
-  for (const elapsed of [18_000, 24_000, 30_000]) assertBoth(elapsed, 'low_quota');
-  assertBoth(36_000, 'morning_stretch');
+  assertBoth(12_000, 'idle');
+  assertBoth(18_000, 'low_quota');
+
+  desktop.select('low_quota', { oneShot: true });
+  assert.equal(desktop.resolve({ state: 'idle', quotaTier: 'normal' }), 'low_quota');
+  assert.ok(desktop.finishOneShot(desktop.oneShotToken));
+  assert.equal(desktop.resolve({ state: 'idle', quotaTier: 'normal' }), 'idle');
 
   const notice = createEventBubbles();
-  assert.deepEqual(notice({ state: 'low_quota', quotaLow: low.low, quotaLabel: low.poolLabel }, now),
+  assert.deepEqual(notice({ state: 'idle', quotaLow: low.low, quotaLabel: low.poolLabel }, now),
     { id: 'low_quota', prefix: low.poolLabel });
 });
 

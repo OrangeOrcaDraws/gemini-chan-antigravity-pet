@@ -305,7 +305,7 @@ function snapshot(data, now = Date.now(), announceEvents = true, context) {
   else if (hookOneShot) state = hookOneShot.state;
   else if (resetUntil > now && finishedReset !== resetUntil) state = 'reset_hype';
   else if (hookWork || (!stoppedWithError && globalBusy)) state = hookWork || 'thinking';
-  else state = idleState(now, activityAt, !clips.active && !recovering, quotaLow, { routine, quotaTier });
+  else state = idleState(now, activityAt, !clips.active && !recovering, { routine, quotaTier });
   const work = followTask ? hookWork || (globalBusy && !stoppedWithError ? 'thinking' : null)
     : isWorking(pinned) ? pinned : null;
   const poke = petPokes.resolve(work, now);
@@ -459,7 +459,8 @@ function browserAppBundle() {
     .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, '');
   return () => {
     try {
-      const parts = ['i18n.mjs', 'quotes.mjs', 'sfx.mjs', 'quota-format.mjs', '../../scripts/context-display.mjs',
+      const parts = ['i18n.mjs', 'quotes.mjs', 'sfx.mjs', 'quota.mjs', 'quota-format.mjs',
+        '../../scripts/context-display.mjs',
         '../../desktop/quote-throttle.mjs', '../../scripts/lru-cache.mjs', 'app.js']
         .map(file => strip(readFileSync(new URL('./' + file, import.meta.url), 'utf8')));
       const body = '(() => {\n"use strict";\n' + parts.join('\n') + '\n})();\n';

@@ -7,6 +7,7 @@ import { measureVisibleHitRegions } from './hit-test.mjs';
 import { characterHitRegions, ringRadius, ringReportPlacement } from './layout.mjs';
 import { bubbleRemaining, createQuoteThrottle } from './quote-throttle.mjs';
 import { contextTooltip, quotaName, t } from '../sidecars/gemini_chan/i18n.mjs';
+import { lowQuotaThreshold } from '../sidecars/gemini_chan/quota.mjs';
 import { createSoundPlayer } from '../sidecars/gemini_chan/sfx.mjs';
 import { formatCountdown, formatPercent, quotaMeterCopy, renderQuotaMeter, weeklyQuotaMeter } from '../sidecars/gemini_chan/quota-format.mjs';
 
@@ -146,7 +147,7 @@ function renderQuotaRing(visible, fraction, name) {
   quotaLabel.textContent = available && name ? quotaName(state.language, name) : label('Quota');
   quotaProgress.toggleAttribute('hidden', !available || fraction === 0);
   quotaProgress.setAttribute('stroke-dasharray', `${(fraction ?? 0) * 100} 100`);
-  quotaRing.toggleAttribute('data-low', available && fraction < 0.25);
+  quotaRing.toggleAttribute('data-low', available && fraction < lowQuotaThreshold);
   const meter = weeklyQuotaMeter({ id: state.quotaSelection, resetTime: state.quotaResetTime, fraction }, state);
   const { segments, expected } = meter;
   if (quotaRingSegments !== segments) {

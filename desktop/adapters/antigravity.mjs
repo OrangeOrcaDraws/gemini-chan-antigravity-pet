@@ -98,8 +98,7 @@ export function createAntigravityAdapter(character, {
       else if (hookWork) state = hookWork;
       else if (globalBusy && !(hook?.event === 'Stop' && hook.state === 'error' && now - hook.updatedAt < 6000)) state = 'thinking';
       else {
-        state = idleState(now, lastActivity,
-          ambientChatter, quotaLow);
+        state = idleState(now, lastActivity, ambientChatter, { quotaTier });
       }
       const work = isWorkPhase(state) ? state : null;
       const recovering = isWorkRecovering(hook, now);
@@ -115,7 +114,7 @@ export function createAntigravityAdapter(character, {
           ? hook.updatedAt : undefined,
         context: showContext ? contextFor(hook, now) : null,
         quota, primaryPool, quotaLow, quotaTier, recovering,
-        quotaAlert: primaryPool?.fraction < 0.25 ? step.alert : undefined
+        quotaAlert: quotaLow ? step.alert : undefined
       };
     }
   };

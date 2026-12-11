@@ -1,4 +1,5 @@
 import { normalizeLanguage, t } from './i18n.mjs';
+import { lowQuotaThreshold } from './quota.mjs';
 
 const weeklyDurationMs = 7 * 86400 * 1000;
 const weeklyCalendarOrder = [1, 2, 3, 4, 5, 6, 0];
@@ -79,8 +80,8 @@ export function renderQuotaMeter(row, fraction, { segments, expected }, { guide,
   }
   const fill = row.querySelector('.fill');
   fill.style.width = (fraction ?? 0) * 100 + '%';
-  fill.classList.toggle('low', fraction !== null && fraction < 0.2);
-  fill.classList.toggle('medium', fraction >= 0.2 && fraction <= 0.5);
+  fill.classList.toggle('low', fraction !== null && fraction < lowQuotaThreshold);
+  fill.classList.toggle('medium', fraction >= lowQuotaThreshold && fraction <= 0.5);
   const marker = row.querySelector('.quota-guide');
   marker.hidden = !(expected > 0 && expected < 1);
   marker.title = guide;
