@@ -531,27 +531,27 @@ h1 span { color: var(--accent); }
 }
 
 :root[data-theme="dark"] .quota-card {
-  --mq-bg: #0c0f16;
-  --mq-card: #151924;
-  --mq-card-hover: #181d2a;
-  --mq-border: rgba(255, 255, 255, 0.06);
+  --mq-bg: var(--surface);
+  --mq-card: color-mix(in srgb, var(--ink) 5%, var(--surface));
+  --mq-card-hover: color-mix(in srgb, var(--ink) 7.5%, var(--surface));
+  --mq-border: var(--surface-line);
   --mq-surface: rgba(255, 255, 255, 0.055);
   --mq-surface-hover: rgba(255, 255, 255, 0.1);
   --mq-surface-active: rgba(255, 255, 255, 0.14);
-  --mq-divider: rgba(255, 255, 255, 0.07);
-  --mq-text: #f3f5f9;
-  --mq-muted: #939bb0;
-  --mq-dim: #656e83;
+  --mq-divider: var(--surface-line);
+  --mq-text: var(--ink);
+  --mq-muted: var(--gc-muted);
+  --mq-dim: color-mix(in srgb, var(--ink) 54%, var(--page));
   --mq-used-grey: #565d6b;
   --mq-track-bg: rgba(255, 255, 255, 0.07);
-  --mq-seg-cut: rgba(12, 15, 22, 0.75);
+  --mq-seg-cut: color-mix(in srgb, var(--mq-card) 82%, transparent);
   --mq-pill-bg: rgba(255, 255, 255, 0.045);
   --mq-pill-active-bg: rgba(99, 132, 255, 0.22);
   --mq-pill-active-hover: rgba(99, 132, 255, 0.32);
   --mq-pill-active-text: #c7d6ff;
   --mq-plan-bg: rgba(255, 255, 255, 0.07);
   --mq-plan-text: #c7d6ff;
-  --mq-drawer-bg: rgba(255, 255, 255, 0.035);
+  --mq-drawer-bg: color-mix(in srgb, var(--ink) 4.5%, var(--surface));
   --mq-range-track: rgba(255, 255, 255, 0.13);
   --mq-range-thumb: #e2e8f0;
   --mq-readout: #e2e8f0;
@@ -561,8 +561,8 @@ h1 span { color: var(--accent); }
   --mq-pos-text: #6ee7b7;
   --mq-neg-bg: rgba(245, 158, 11, 0.14);
   --mq-neg-text: #fcd34d;
-  --mq-tip-bg: #232939;
-  --mq-tip-text: #f3f5f9;
+  --mq-tip-bg: color-mix(in srgb, var(--ink) 12%, var(--page));
+  --mq-tip-text: var(--ink);
   --mq-tip-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   --mq-focus: rgba(255, 255, 255, 0.35);
   --mq-amber: #f59e0b;
@@ -576,7 +576,7 @@ h1 span { color: var(--accent); }
   color: var(--mq-text);
   border: 1px solid var(--mq-border);
   border-radius: 16px;
-  padding: 12px 13px;
+  padding: 11px;
   font-variant-numeric: tabular-nums;
 }
 
