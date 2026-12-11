@@ -491,17 +491,61 @@ h1 span { color: var(--accent); }
   border: 0;
 }
 
-:root:not([data-theme="dark"]) .quota-card {
+.quota-card {
+  --mq-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --mq-bg: var(--surface);
-  --mq-card: var(--paper);
-  --mq-card-hover: color-mix(in srgb, var(--paper) 96%, var(--ink));
+  --mq-card: color-mix(in srgb, var(--ink) 8%, var(--surface));
+  --mq-card-hover: color-mix(in srgb, var(--ink) 11.5%, var(--surface));
+  --mq-card-border: color-mix(in srgb, var(--ink) 6%, transparent);
   --mq-border: var(--surface-line);
-  --mq-surface: color-mix(in srgb, var(--ink) 6%, transparent);
-  --mq-surface-hover: color-mix(in srgb, var(--ink) 11%, transparent);
-  --mq-surface-active: var(--paper);
+  --mq-surface: color-mix(in srgb, var(--ink) 7%, var(--surface));
+  --mq-surface-hover: color-mix(in srgb, var(--ink) 12%, var(--surface));
+  --mq-surface-active: color-mix(in srgb, var(--ink) 18%, var(--surface));
   --mq-divider: var(--surface-line);
   --mq-text: var(--ink);
   --mq-muted: var(--gc-muted);
+  --mq-dim: color-mix(in srgb, var(--ink) 54%, var(--page));
+  --mq-used-grey: #565d6b;
+  --mq-track-bg: rgba(255, 255, 255, 0.08);
+  --mq-seg-cut: color-mix(in srgb, var(--mq-card) 88%, transparent);
+  --mq-pill-bg: rgba(255, 255, 255, 0.055);
+  --mq-pill-active-bg: rgba(99, 132, 255, 0.24);
+  --mq-pill-active-hover: rgba(99, 132, 255, 0.34);
+  --mq-pill-active-text: #c7d6ff;
+  --mq-plan-bg: rgba(255, 255, 255, 0.08);
+  --mq-plan-text: #c7d6ff;
+  --mq-drawer-bg: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  --mq-range-track: rgba(255, 255, 255, 0.14);
+  --mq-range-thumb: #e2e8f0;
+  --mq-readout: #e2e8f0;
+  --mq-now-pill-bg: color-mix(in srgb, var(--ink) 18%, var(--surface));
+  --mq-now-line: rgba(255, 255, 255, 0.85);
+  --mq-pos-bg: rgba(52, 211, 153, 0.13);
+  --mq-pos-text: #6ee7b7;
+  --mq-neg-bg: rgba(245, 158, 11, 0.14);
+  --mq-neg-text: #fcd34d;
+  --mq-tip-bg: color-mix(in srgb, var(--ink) 16%, var(--page));
+  --mq-tip-text: var(--ink);
+  --mq-tip-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --mq-focus: rgba(255, 255, 255, 0.35);
+  --mq-amber: #f59e0b;
+  --mq-amber-glow: rgba(245, 158, 11, 0.55);
+
+  background: var(--mq-bg);
+  color: var(--mq-text);
+  border: 1px solid var(--mq-border);
+  border-radius: 16px;
+  padding: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="light"] .quota-card {
+  --mq-card: var(--paper);
+  --mq-card-hover: color-mix(in srgb, var(--paper) 96%, var(--ink));
+  --mq-card-border: color-mix(in srgb, var(--ink) 8%, transparent);
+  --mq-surface: color-mix(in srgb, var(--ink) 6%, transparent);
+  --mq-surface-hover: color-mix(in srgb, var(--ink) 11%, transparent);
+  --mq-surface-active: var(--paper);
   --mq-dim: color-mix(in srgb, var(--ink) 52%, var(--page));
   --mq-used-grey: color-mix(in srgb, var(--ink) 22%, var(--page));
   --mq-track-bg: color-mix(in srgb, var(--ink) 10%, transparent);
@@ -530,54 +574,41 @@ h1 span { color: var(--accent); }
   --mq-amber-glow: rgba(217, 119, 6, 0.42);
 }
 
-:root[data-theme="dark"] .quota-card {
-  --mq-bg: var(--surface);
-  --mq-card: color-mix(in srgb, var(--ink) 5%, var(--surface));
-  --mq-card-hover: color-mix(in srgb, var(--ink) 7.5%, var(--surface));
-  --mq-border: var(--surface-line);
-  --mq-surface: rgba(255, 255, 255, 0.055);
-  --mq-surface-hover: rgba(255, 255, 255, 0.1);
-  --mq-surface-active: rgba(255, 255, 255, 0.14);
-  --mq-divider: var(--surface-line);
-  --mq-text: var(--ink);
-  --mq-muted: var(--gc-muted);
-  --mq-dim: color-mix(in srgb, var(--ink) 54%, var(--page));
-  --mq-used-grey: #565d6b;
-  --mq-track-bg: rgba(255, 255, 255, 0.07);
-  --mq-seg-cut: color-mix(in srgb, var(--mq-card) 82%, transparent);
-  --mq-pill-bg: rgba(255, 255, 255, 0.045);
-  --mq-pill-active-bg: rgba(99, 132, 255, 0.22);
-  --mq-pill-active-hover: rgba(99, 132, 255, 0.32);
-  --mq-pill-active-text: #c7d6ff;
-  --mq-plan-bg: rgba(255, 255, 255, 0.07);
-  --mq-plan-text: #c7d6ff;
-  --mq-drawer-bg: color-mix(in srgb, var(--ink) 4.5%, var(--surface));
-  --mq-range-track: rgba(255, 255, 255, 0.13);
-  --mq-range-thumb: #e2e8f0;
-  --mq-readout: #e2e8f0;
-  --mq-now-pill-bg: rgba(255, 255, 255, 0.14);
-  --mq-now-line: rgba(255, 255, 255, 0.85);
-  --mq-pos-bg: rgba(52, 211, 153, 0.13);
-  --mq-pos-text: #6ee7b7;
-  --mq-neg-bg: rgba(245, 158, 11, 0.14);
-  --mq-neg-text: #fcd34d;
-  --mq-tip-bg: color-mix(in srgb, var(--ink) 12%, var(--page));
-  --mq-tip-text: var(--ink);
-  --mq-tip-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  --mq-focus: rgba(255, 255, 255, 0.35);
-  --mq-amber: #f59e0b;
-  --mq-amber-glow: rgba(245, 158, 11, 0.55);
-}
-
-.quota-card {
-  --mq-ease: cubic-bezier(0.22, 1, 0.36, 1);
-
-  background: var(--mq-bg);
-  color: var(--mq-text);
-  border: 1px solid var(--mq-border);
-  border-radius: 16px;
-  padding: 11px;
-  font-variant-numeric: tabular-nums;
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .quota-card {
+    --mq-card: var(--paper);
+    --mq-card-hover: color-mix(in srgb, var(--paper) 96%, var(--ink));
+    --mq-card-border: color-mix(in srgb, var(--ink) 8%, transparent);
+    --mq-surface: color-mix(in srgb, var(--ink) 6%, transparent);
+    --mq-surface-hover: color-mix(in srgb, var(--ink) 11%, transparent);
+    --mq-surface-active: var(--paper);
+    --mq-dim: color-mix(in srgb, var(--ink) 52%, var(--page));
+    --mq-used-grey: color-mix(in srgb, var(--ink) 22%, var(--page));
+    --mq-track-bg: color-mix(in srgb, var(--ink) 10%, transparent);
+    --mq-seg-cut: color-mix(in srgb, var(--mq-card) 86%, transparent);
+    --mq-pill-bg: color-mix(in srgb, var(--ink) 5%, transparent);
+    --mq-pill-active-bg: color-mix(in srgb, var(--accent) 18%, var(--paper));
+    --mq-pill-active-hover: color-mix(in srgb, var(--accent) 26%, var(--paper));
+    --mq-pill-active-text: var(--accent);
+    --mq-plan-bg: var(--inset);
+    --mq-plan-text: var(--accent);
+    --mq-drawer-bg: var(--inset);
+    --mq-range-track: color-mix(in srgb, var(--ink) 18%, transparent);
+    --mq-range-thumb: var(--accent);
+    --mq-readout: var(--ink);
+    --mq-now-pill-bg: color-mix(in srgb, var(--ink) 12%, var(--paper));
+    --mq-now-line: color-mix(in srgb, var(--ink) 78%, transparent);
+    --mq-pos-bg: rgba(16, 185, 129, 0.14);
+    --mq-pos-text: #047857;
+    --mq-neg-bg: rgba(217, 119, 6, 0.14);
+    --mq-neg-text: #b45309;
+    --mq-tip-bg: #1d2534;
+    --mq-tip-text: #f8fafc;
+    --mq-tip-shadow: 0 6px 18px rgba(15, 23, 42, 0.22);
+    --mq-focus: var(--focus);
+    --mq-amber: #d97706;
+    --mq-amber-glow: rgba(217, 119, 6, 0.42);
+  }
 }
 
 .mq-controls {
@@ -836,6 +867,7 @@ h1 span { color: var(--accent); }
 
 .mq-card {
   background: var(--mq-card);
+  border: 1px solid var(--mq-card-border, transparent);
   border-radius: 13px;
   padding: 14px 16px;
   overflow: visible;

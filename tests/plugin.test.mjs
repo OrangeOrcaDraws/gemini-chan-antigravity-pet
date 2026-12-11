@@ -4565,7 +4565,7 @@ test('sidebar renders desktop control and update preferences and wires their act
   assert.deepEqual(topDayButtons.map(button => Number(button.dataset.quotaDay)), [0, 1, 2, 3, 4, 5, 6]);
   const styles = readFileSync(join(root, 'sidecars/gemini_chan/styles.css'), 'utf8');
   assert.match(styles, /:root:not\(\[data-theme="dark"\]\)\s+\.quota-card\s*\{/);
-  assert.match(styles, /:root\[data-theme="dark"\]\s+\.quota-card\s*\{/);
+  assert.match(styles, /:root\[data-theme="light"\]\s+\.quota-card\s*\{/);
   assert.match(styles, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.mq-icon-btn\.spinning\s+svg/);
   assert.match(styles, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.mq-drawer-wrap/);
 
