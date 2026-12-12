@@ -50,7 +50,7 @@ test('plugin metadata and sidecar entry point match the native schemas', () => {
   assert.equal(plugin.$schema, 'https://antigravity.google/schemas/v1/plugin.json');
   assert.equal(plugin.name, 'gemini-chan');
   assert.equal(plugin.displayName, 'Gemini-chan');
-  assert.equal(plugin.version, '1.2.4');
+  assert.equal(plugin.version, '1.2.5');
   assert.match(plugin.description, /English \/ 简体中文 \/ 繁體中文 \/ 日本語/);
   assert.equal(read('package.json').version, plugin.version);
   assert.equal(read('desktop/package.json').version, plugin.version);
@@ -2165,19 +2165,43 @@ test('agy prefers the official install, rejects relative candidates, and receive
   if (!windows) delete allowed.SystemRoot;
   const env = {
     ...allowed, PATH: path, ANTIGRAVITY_CSRF_TOKEN: 'test-token', ANTIGRAVITY_LS_ADDRESS: 'test-host',
-    OPENAI_API_KEY: 'test-key', NODE_OPTIONS: 'test-options'
+    OPENAI_API_KEY: 'test-key', NODE_OPTIONS: 'test-options',
+    AGY_CLI_DISABLE_AUTO_UPDATE: 'false', agy_cli_disable_auto_update: 'false'
   };
   let calls = 0;
   const runFile = async (command, args, options) => {
     calls++;
     assert.equal(command, official);
     assert.deepEqual(args, ['usage', '--json']);
-    assert.deepEqual(options.env, { ...allowed, PATH: [customDir, officialDir].join(separator) });
+    assert.deepEqual(options.env, {
+      ...allowed,
+      PATH: [customDir, officialDir].join(separator),
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
+    });
     return { stdout: JSON.stringify(usagePayload({ buckets: [usageBucket('gemini-5h', 0.75)] })) };
   };
   assert.equal((await fetchAgyQuota({ env, home: runtime, runFile })).available, true);
   assert.deepEqual(await fetchAgyQuota({ executable: name, env, runFile }), emptyQuota);
   assert.equal(calls, 1);
+
+  const fallbackEnvs = [];
+  const fallbackRun = async (_command, args, options) => {
+    fallbackEnvs.push({ args, env: options.env });
+    if (args[0] === 'usage') throw Object.assign(new Error('Unknown subcommand: usage'), { code: 2 });
+    return { stdout: JSON.stringify(usagePayload({ buckets: [usageBucket('gemini-5h', 0.5)] })) };
+  };
+  const winQuota = await fetchAgyQuota({
+    platform: 'win32',
+    executable: 'C:/Program Files/agy/agy.exe',
+    env: { Path: 'D:/Tools', AGY_CLI_DISABLE_AUTO_UPDATE: 'false', agy_cli_disable_auto_update: 'false' },
+    runFile: fallbackRun
+  });
+  assert.equal(winQuota.available, true);
+  assert.equal(fallbackEnvs.length, 2);
+  for (const call of fallbackEnvs) {
+    assert.equal(call.env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+    assert.equal(Object.keys(call.env).filter(k => k.toUpperCase() === 'AGY_CLI_DISABLE_AUTO_UPDATE').length, 1);
+  }
 });
 
 test('GUI quota lookup tries fixed POSIX fallbacks after absolute PATH entries', { skip: process.platform === 'win32' }, () => {
@@ -4614,6 +4638,7 @@ test('sidebar renders desktop control and update preferences and wires their act
     const days = get('pref-weeklyQuotaDays');
     const countRow = get('weekly-segment-count');
     const [weekly, short] = get('pools').children[0].children.slice(1);
+    assert.equal(get('pools').children[0].dataset.provider, 'gemini');
     const guide = weekly.querySelector('.quota-guide');
     const pace = weekly.querySelector('.quota-pace');
     const track = weekly.querySelector('.track');

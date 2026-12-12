@@ -359,6 +359,13 @@ function buildQuotaGroups(groups, interactive) {
   for (const [index, group] of groups.entries()) {
     const section = document.createElement('section');
     section.className = 'quota-group';
+    const firstId = String(group.rows?.[0]?.id ?? '');
+    const provider = firstId.startsWith('claude:') || /claude|gpt/i.test(group.name ?? '')
+      ? 'claude'
+      : firstId.startsWith('gemini:') || /gemini/i.test(group.name ?? '')
+        ? 'gemini'
+        : '';
+    if (provider) section.dataset.provider = provider;
     const heading = document.createElement('h3');
     heading.id = 'quota-group-' + index;
     heading.textContent = group.name;
