@@ -1,8 +1,8 @@
-export const minPoseDwellMs = 2800;
+export const workPoseMs = 5000;
+export const minPoseDwellMs = workPoseMs;
 export const workToIdleHoldMs = 2200;
 export const workLeaseMs = 90_000;
 const terminalWorkLeaseMs = 180_000;
-export const workPoseMs = 5000;
 
 const immediatePoses = new Set(['error', 'done', 'proud', 'spin', 'wave', 'reset_hype']);
 // The work clips return to their resting pose after five seconds.
@@ -62,10 +62,18 @@ export function createPoseScheduler() {
   function enter(next, now) {
     phase = next;
     rotateAt = now + workPoseMs;
+    shownAt = now;
     return show(next, now);
   }
 
-  return (next, now, { work = isWorkPhase(next) ? next : null, immediate = false, recovering = false } = {}) => {
+  return (next, now, {
+    work = isWorkPhase(next) ? next : null, immediate = false, recovering = false, covered = false
+  } = {}) => {
+    if (covered) {
+      // Start a fresh work cycle when the foreground clip clears.
+      phase = idleAt = undefined;
+      return next;
+    }
     if (immediate || (!work && immediatePoses.has(next))) {
       phase = idleAt = undefined;
       return show(next, now);
@@ -73,7 +81,7 @@ export function createPoseScheduler() {
     if (!work) {
       if (phase) {
         idleAt ??= now;
-        if (now - idleAt < workToIdleHoldMs) return pose;
+        if (now - idleAt < workToIdleHoldMs || now - shownAt < minPoseDwellMs) return pose;
         phase = idleAt = undefined;
       }
       return show(next, now);

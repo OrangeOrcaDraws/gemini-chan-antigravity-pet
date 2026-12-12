@@ -1,3 +1,4 @@
+export const lowQuotaThreshold = 0.2;
 export const emptyQuota = { available: false, windows: {} };
 export const quotaRefreshIntervalMs = 15 * 60_000;
 export const quotaSnapshotMaxAgeMs = 20 * 60_000;
@@ -73,15 +74,15 @@ export function boundQuotaTier(quota, quotaSelection) {
   const pool = quotaPool(quota, quotaSelection);
   const fraction = pool?.fraction ?? null;
   if (fraction === null) return { tier: 'normal', low: false, fraction };
-  const tier = fraction === 0 ? 'empty' : fraction < 0.1 ? 'critical' : fraction < 0.25 ? 'low'
+  const tier = fraction === 0 ? 'empty' : fraction < 0.1 ? 'critical' : fraction < lowQuotaThreshold ? 'low'
     : fraction <= 0.5 ? 'half' : 'normal';
-  return { tier, low: fraction < 0.25, fraction, poolLabel: pool.name };
+  return { tier, low: fraction < lowQuotaThreshold, fraction, poolLabel: pool.name };
 }
 
 export function quotaSignals(previous, current) {
   const readings = quotaEntries.map(({ id }) => [quotaPool(previous, id), quotaPool(current, id)]);
   return {
-    low: readings.some(([, pool]) => pool?.fraction < 0.25),
-    reset: readings.some(([before, pool]) => before?.fraction < 0.25 && pool?.fraction >= 0.9)
+    low: readings.some(([, pool]) => pool?.fraction < lowQuotaThreshold),
+    reset: readings.some(([before, pool]) => before?.fraction < lowQuotaThreshold && pool?.fraction >= 0.9)
   };
 }

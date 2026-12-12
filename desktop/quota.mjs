@@ -1,6 +1,6 @@
 import { quotaName } from '../sidecars/gemini_chan/i18n.mjs';
 import { formatPercent } from '../sidecars/gemini_chan/quota-format.mjs';
-import { quotaEntries, quotaPool } from '../sidecars/gemini_chan/quota.mjs';
+import { lowQuotaThreshold, quotaEntries, quotaPool } from '../sidecars/gemini_chan/quota.mjs';
 
 export function formatQuotaReport(quota) {
   return quotaEntries.flatMap(({ id }) => {
@@ -21,7 +21,7 @@ export function trackQuotaStep(previous, pool) {
   const refilled = fraction > previous.fraction && (
     (hasDeadlines ? resetTime > previous.resetTime : previous.fraction < 0.9 && fraction >= 0.9) ||
     fraction === 1 ||
-    (previous.fraction < 0.25 && fraction >= 0.9)
+    (previous.fraction < lowQuotaThreshold && fraction >= 0.9)
   );
   if (refilled) return { baseline };
   if (bucket >= previous.bucket) return { baseline: { ...baseline, bucket: previous.bucket } };

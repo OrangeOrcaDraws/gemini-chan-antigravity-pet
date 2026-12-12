@@ -1,4 +1,5 @@
 import { evaluateRoutine, pickRoutineAmbient } from '../scripts/routine.mjs';
+import { createLoopBoundary } from '../scripts/loop-boundary.mjs';
 import { clipTimeoutMs, createSleepEdges, oneShotMs, quietPeriod } from '../sidecars/gemini_chan/idle.mjs';
 
 const previewMs = 12_000;
@@ -32,7 +33,9 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
   function setActions(actions) {
     const ambientActions = actions.filter(action => action.idleAmbient);
     const videoActions = ambientActions.filter(action => action.video);
-    choices = videoActions.length ? videoActions : ambientActions;
+    choices = videoActions.length
+      ? ambientActions.filter(action => action.video || action.id === 'low_quota')
+      : ambientActions;
     // Keep the edge candidate first so the low end of the draw favors peeking near the edge.
     choices = [...choices.filter(action => action.id === 'edge_peek'), ...choices.filter(action => action.id !== 'edge_peek')];
     availableActionIds = new Set(actions.map(action => action.id));
@@ -45,8 +48,6 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
   let token = 0;
   let hookToken;
   let sleepEdgeToken;
-  let warningCycles = 0;
-  let idleBase;
   const sleepEdges = createSleepEdges();
 
   function clearAmbient() {
@@ -59,6 +60,7 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
     get selected() { return preview?.id ?? settings.pinned ?? null; },
     get oneShotToken() { return preview?.token ?? ambient?.token ?? sleepEdgeToken ?? hookToken; },
     get sleepEdgeToken() { return sleepEdgeToken; },
+    get ambientToken() { return ambient?.token; },
     get ambientVideoToken() { return ambient?.video ? ambient.token : undefined; },
     select(id, { oneShot = false } = {}) {
       clearAmbient();
@@ -103,7 +105,7 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
       if (state === 'error' && preview?.token) preview = undefined;
       routine ??= evaluateRoutine(new Date(now));
       const canRest = canIdle && !settings.lockAction && !this.selected && !hasActiveWork && !recovering &&
-        !hookOneShotToken && ['idle', 'low_quota', 'sleeping'].includes(state);
+        !hookOneShotToken && ['idle', 'sleeping'].includes(state);
       const sleepEdge = sleepEdges(state, { routine, hasActiveWork, availableActionIds,
         eligible: canRest && allowSleepEdge });
       if (sleepEdge) {
@@ -114,24 +116,12 @@ export function createActionPlayback(settings, clock = Date.now, { actions = [],
 
       if (!canRest || state === 'sleeping' || pose !== state || !choices.length) {
         clearAmbient();
-        idleBase = undefined;
         if (!this.selected) hookToken = hookOneShotToken;
         return this.selected ?? pose;
-      }
-      if (idleBase !== state) {
-        clearAmbient();
-        warningCycles = 0;
-        idleBase = state;
       }
       if (ambient && (now >= ambient.until || activityHookAt > ambient.startedAt)) clearAmbient();
       nextAmbientAt ??= now + quietPeriod(random);
       if (!ambient && now >= nextAmbientAt) {
-        if (state === 'low_quota' && warningCycles < 2) {
-          warningCycles++;
-          nextAmbientAt = now + quietPeriod(random);
-          return pose;
-        }
-        warningCycles = 0;
         const action = pickRoutineAmbient(choices, { routine, nearEdge, quotaTier, lastActionId: lastAmbient }, random);
         if (!action) {
           nextAmbientAt = now + quietPeriod(random);
@@ -160,12 +150,13 @@ export function createVideoSlots(slots, { showFallback, hideFallback, onEnded })
   let visible = false;
   let animate = false;
   let requested;
+  const loopBoundary = createLoopBoundary(({ action, token }) => load(action, token));
 
   function release(slot) {
     if (!slot) return;
     clearTimeout(slot.timeout);
     const { element } = slot;
-    element.onloadeddata = element.onerror = element.onended = null;
+    element.onloadeddata = element.onerror = element.onpause = element.onended = null;
     element.classList.remove('current');
     element.pause();
     element.removeAttribute('src');
@@ -179,6 +170,7 @@ export function createVideoSlots(slots, { showFallback, hideFallback, onEnded })
   }
 
   function fallback(slot) {
+    if (loopBoundary.finish(slot.element)) return;
     if (pending === slot) {
       showFallback(slot.action, slot.token);
       release(pending);
@@ -240,42 +232,54 @@ export function createVideoSlots(slots, { showFallback, hideFallback, onEnded })
     }
   }
 
+  function load(action, token) {
+    if (token !== undefined && action.oneShot !== true) action = { ...action, oneShot: true };
+    release(pending);
+    releaseRetiring();
+    pending = undefined;
+    if (!action.video) {
+      showFallback(action, token);
+      release(front);
+      front = undefined;
+      return;
+    }
+    if (!front) showFallback(action);
+    const element = slots.find(element => element !== front?.element);
+    const slot = { element, action, token };
+    pending = slot;
+    element.loop = action.oneShot !== true;
+    element.playbackRate = actionPlaybackRate(action);
+    element.defaultPlaybackRate = element.playbackRate;
+    element.onloadeddata = () => commit(slot);
+    element.onerror = () => fallback(slot);
+    element.onpause = () => {
+      if (element.paused && !element.ended) loopBoundary.finish(element);
+    };
+    element.onended = () => {
+      if (front !== slot || !element.ended) return;
+      if (loopBoundary.finish(element)) return;
+      if (!pending && token !== undefined && !slot.finished) {
+        slot.finished = true;
+        onEnded(token);
+      }
+    };
+    element.src = action.video;
+    sync();
+  }
+
   return {
     get hasVideo() { return !!front; },
-    load(action, token, refresh = false) {
-      if (!refresh && requested?.id === action.id && requested.video === action.video && requested.token === token) return;
+    load(action, token, refresh = false, immediate = false) {
+      if (!refresh && !immediate && requested?.id === action.id && requested.video === action.video && requested.token === token) return;
       requested = { id: action.id, video: action.video, token };
-      if (token !== undefined && action.oneShot !== true) action = { ...action, oneShot: true };
-      release(pending);
-      releaseRetiring();
-      pending = undefined;
-      if (!action.video) {
-        showFallback(action, token);
-        release(front);
-        front = undefined;
-        return;
-      }
-      if (!front) showFallback(action);
-      const element = slots.find(element => element !== front?.element);
-      const slot = { element, action, token };
-      pending = slot;
-      element.loop = action.oneShot !== true;
-      element.playbackRate = actionPlaybackRate(action);
-      element.defaultPlaybackRate = element.playbackRate;
-      element.onloadeddata = () => commit(slot);
-      element.onerror = () => fallback(slot);
-      element.onended = () => {
-        if (front === slot && !pending && token !== undefined && element.ended && !slot.finished) {
-          slot.finished = true;
-          onEnded(token);
-        }
-      };
-      element.src = action.video;
-      sync();
+      if (!loopBoundary.defer(front, { action, token }, {
+        moving: visible && animate && !pending, immediate: refresh || immediate
+      })) load(action, token);
     },
     sync(show, moving) {
       visible = show;
       animate = moving;
+      if (!visible || !animate) loopBoundary.finish();
       sync();
     }
   };

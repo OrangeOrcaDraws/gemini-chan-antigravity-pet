@@ -7,6 +7,7 @@ export function createOverlayInput(window, inputShape) {
   let regions = [];
   let activeDrag = false;
   let lastShape;
+  let selectedXid;
   let nativeApplied = false;
   let ignored;
 
@@ -14,11 +15,16 @@ export function createOverlayInput(window, inputShape) {
     if (!inputShape?.available || window.isDestroyed()) return false;
     const handle = window.getNativeWindowHandle();
     const xid = handle.length >= 4 ? handle.readUInt32LE(0) : 0;
+    if (selectedXid !== undefined && selectedXid !== xid) {
+      inputShape.forgetWindow(selectedXid);
+      selectedXid = undefined;
+    }
     const scale = zoom * density;
     if (lastShape?.regions === regions && lastShape.scale === scale &&
         lastShape.activeDrag === activeDrag && lastShape.xid === xid) return true;
     const shape = activeDrag ? null : windowHitShape(regions, scale);
     if (!inputShape.setRectangles(xid, shape)) return false;
+    selectedXid = xid;
     lastShape = { regions, scale, activeDrag, xid };
     nativeApplied = true;
     return true;
@@ -42,6 +48,10 @@ export function createOverlayInput(window, inputShape) {
 
   return {
     get nativeShapeActive() { return Boolean(inputShape?.available && lastShape); },
+    dispose() {
+      if (selectedXid !== undefined) inputShape.forgetWindow(selectedXid);
+      selectedXid = lastShape = undefined;
+    },
     invalidate() {
       lastShape = undefined;
       ignored = undefined;
@@ -63,15 +73,20 @@ export function createOverlayInput(window, inputShape) {
 
 // The tray can own the popup without focusing the taskbar-hidden overlay.
 export function popupOverlayMenu(menu, window, onClose, platform = process.platform, {
-  tray, position, skipTaskbar = false
+  tray, position, showTaskbarIcon = () => true
 } = {}) {
+  const skipTaskbar = platform === 'win32' && !showTaskbarIcon();
   const focusOverlay = platform === 'win32' && !skipTaskbar;
   function close() {
-    if (focusOverlay && !window.isDestroyed()) window.setFocusable(false);
+    if (focusOverlay && !window.isDestroyed()) {
+      window.setFocusable(false);
+      // On Windows, setFocusable(false) also hides the taskbar icon.
+      if (showTaskbarIcon()) window.setSkipTaskbar(false);
+    }
     onClose();
   }
   try {
-    if (platform === 'win32' && skipTaskbar && tray) {
+    if (skipTaskbar && tray) {
       tray.popUpContextMenu(menu, position);
       close();
       return;

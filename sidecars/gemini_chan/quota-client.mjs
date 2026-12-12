@@ -100,6 +100,7 @@ export async function fetchAgyQuota({
   const commandDir = dirname(command);
   if (isAbsolutePath(commandDir, platform) && !pathDirs.includes(commandDir)) pathDirs.push(commandDir);
   childEnv.PATH = pathDirs.join(separator);
+  childEnv.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
   try {
     const { stdout } = await runFile(command, ['usage', '--json'], {
       env: childEnv, timeout: timeoutMs ?? 15_000, maxBuffer: 256 * 1024, windowsHide: true

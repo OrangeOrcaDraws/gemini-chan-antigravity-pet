@@ -29,15 +29,19 @@ const routineWeights = {
 };
 
 export function pickRoutineAmbient(ambientActions, { routine, nearEdge, quotaTier, lastActionId }, random = Math.random) {
+  const quotaIsLow = ['low', 'critical', 'empty'].includes(quotaTier);
   const available = ambientActions.filter(({ id }) =>
-    (id !== 'edge_peek' || nearEdge) && (id !== 'quota_half' || quotaTier === 'half') && id !== 'pet_nuzzle');
+    (id !== 'edge_peek' || nearEdge) &&
+    (id !== 'quota_half' || quotaTier === 'half') &&
+    (id !== 'low_quota' || (quotaIsLow && lastActionId !== id)) &&
+    id !== 'pet_nuzzle');
   const alternatives = available.filter(({ id }) => id !== lastActionId);
   const pool = alternatives.length ? alternatives : available;
   if (!pool.length) return null;
 
   const weighted = pool.map(action => {
     const { id } = action;
-    const weight = id === 'edge_peek' ? 4 : id === 'quota_half' ? 3
+    const weight = id === 'edge_peek' ? 4 : id === 'quota_half' ? 3 : id === 'low_quota' ? 1.5
       : id === 'noon_wrist_stretch' && routine?.isNoonWindow ? 3.2
       : routineWeights[routine?.slot]?.[id] ?? 1;
     return { action, weight };
