@@ -220,3 +220,5 @@ Character art and updates from [@OrangeOrcaDraws on X](https://x.com/OrangeOrcaD
 ## License
 
 Code is [MIT](LICENSE) © 2026 OrangeOrcaDraws. Original character art and previews are available for non-commercial use with credit to @OrangeOrcaDraws. See [LICENSE](LICENSE) for details.
+
+Character concept inspired by ZipZipPipe & the LLM-chan community (CC BY-NC-SA 4.0).
