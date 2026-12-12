@@ -86,7 +86,7 @@ test('Antigravity IDE bridge boots sidecar over zero-port Node IPC, builds valid
   if (process.platform === 'win32') {
     pluginRoot = join(sandbox, 'plugin');
     mkdirSync(pluginRoot);
-    for (const entry of ['assets', 'desktop', 'hooks.json', 'plugin.json', 'scripts', 'sidecars', 'unified-config.json']) {
+    for (const entry of ['assets', 'desktop', 'hooks.json', 'plugin.json', 'scripts', 'sidecars']) {
       cpSync(join(repoRoot, entry), join(pluginRoot, entry), {
         recursive: true,
         filter: p => basename(p) !== 'node_modules'

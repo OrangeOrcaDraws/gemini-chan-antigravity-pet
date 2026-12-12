@@ -172,7 +172,7 @@ Bộ đồ ngủ **Starlight Pajamas** được đóng gói sẵn ngay từ đ�
 | `running` | Chạy nhảy đùa nghịch cùng cần câu lông vũ hoặc cuộn len. |
 | `done` | Một lượt tác vụ ngắn hoàn thành suôn sẻ. |
 | `error` | Một công cụ gặp lỗi hoặc lượt chạy dừng sớm bất thường. |
-| `low_quota` | Nhóm hạn mức đang theo dõi còn dưới 25% trong lúc agent đang rảnh và thức. |
+| `low_quota` | Lời nhắc ngắn phát ngắt quãng lúc rảnh và đang thức khi nhóm hạn mức đang gắn còn dưới 20%. |
 | `petting` | Khi bạn nhấp chuột trái xoa đầu Gemini-chan. |
 | `pout_turn` | Nhấp nhanh 3 lần lúc cô bé đang bận làm việc, hoặc 5 lần trong 6 giây lúc đang rảnh. |
 | `reset_hype` | Hạn mức từng xuống thấp vừa được làm mới đầy lại từ 90% trở lên. |
@@ -190,9 +190,9 @@ Bộ đồ ngủ **Starlight Pajamas** được đóng gói sẵn ngay từ đ�
 | `planet_flick` | Khẽ búng một hành tinh nhỏ đang bay quanh mình trong lúc giải lao. |
 | `pet_nuzzle` | Dụi má vào tay bạn khi được xoa đầu. |
 | `head_tilt_wait` | Nghiêng đầu chăm chú lắng nghe trong lúc chờ đợi. |
-| `quota_half` | Ôm hũ sao kiểm tra khi nhóm hạn mức đang gắn nằm trong khoảng 25% đến 50%. |
+| `quota_half` | Ôm hũ sao kiểm tra khi nhóm hạn mức đang gắn nằm trong khoảng 20%–50% (bao gồm cả hai mốc). |
 
-Thanh bên và thú cưng nổi sẽ luân chuyển qua 4 tư thế liên quan sau khoảng mỗi 5 giây khi quá trình suy nghĩ, tìm kiếm, đọc hiểu, viết code hoặc chạy lệnh diễn ra liên tục. Khi đổi sang nhóm công việc khác, tư thế hiện tại luôn được giữ tối thiểu 2,8 giây trên màn hình để chuyển cảnh mượt mà.
+Thanh bên và thú cưng nổi sẽ luân chuyển qua các tư thế liên quan sau khoảng mỗi 5 giây khi quá trình suy nghĩ, tìm kiếm, đọc hiểu, viết code hoặc chạy lệnh diễn ra liên tục. Các lệnh gọi lặp lại trong cùng một nhóm vẫn duy trì vòng xoay êm ái. Khi tự động chuyển cảnh, tư thế đang phát sẽ chạy trọn hết vòng lặp video hiện tại trước khi nhường chỗ cho tư thế mới nhất. Công việc mới có thể bắt đầu ngay lập tức từ trạng thái đứng chờ cơ bản (`idle`), hoặc ngay sau khi cử chỉ thư giãn ngắn hiện tại kết thúc. Các tình huống báo lỗi, đổi trang phục và thao tác tương tác thủ công sẽ chuyển hình ảnh ngay lập tức. Sau đoạn hoạt ảnh hoàn thành lượt chạy, chu kỳ làm việc sẽ bắt đầu lại từ mới; còn sau một lỗi công cụ, biểu cảm toát mồ hôi có khoảng phục hồi 5 giây trước khi nhịp làm việc tiếp diễn.
 
 Khi lấy Cần câu lông vũ ra, hãy rê chuột lại gần để thu hút sự chú ý của Gemini-chan, sau đó đưa sát hơn hoặc vẩy nhẹ để cô bé vồ lấy kèm tiếng chuông leng keng (nếu đang bật âm thanh).
 
@@ -244,3 +244,5 @@ Tranh minh họa nhân vật và cập nhật từ [@OrangeOrcaDraws trên X](ht
 ## Giấy phép (License)
 
 Mã nguồn phát hành theo giấy phép [MIT](LICENSE) © 2026 OrangeOrcaDraws. Tranh vẽ nhân vật gốc và ảnh minh họa được phép sử dụng cho mục đích phi thương mại khi ghi nguồn @OrangeOrcaDraws. Xem chi tiết tại [LICENSE](LICENSE).
+
+Ý tưởng nhân vật lấy cảm hứng từ ZipZipPipe & cộng đồng LLM-chan (CC BY-NC-SA 4.0).
