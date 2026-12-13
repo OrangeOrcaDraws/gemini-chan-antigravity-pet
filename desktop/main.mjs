@@ -3,7 +3,7 @@ import { watchFile } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  claimRoutineGreeting, desktopMask, desktopPidPath, desktopPositionKeys, desktopQuitPath, desktopScales, desktopToyPath,
+  claimRoutineGreeting, desktopHostPath, desktopMask, desktopPidPath, desktopPositionKeys, desktopQuitPath, desktopScales, desktopToyPath,
   unifiedConfigPath, readJson, readUnifiedConfig, resetDesktopPositions, setUnifiedConfig, watchUnifiedConfig, writeJson
 } from '../scripts/runtime-paths.mjs';
 import { clearDesktopRecord, desktopHeartbeatIntervalMs, sameDesktopInstance, watchDesktopParent } from '../scripts/desktop-pet.mjs';
@@ -1171,7 +1171,7 @@ async function start() {
   };
   app.on('activate', restore);
   app.on('second-instance', restore);
-  const stopWatchdog = watchDesktopParent(process.env.GEMINI_CHAN_HOST_PID, () => app.quit());
+  const stopWatchdog = watchDesktopParent(process.env.GEMINI_CHAN_HOST_PID, () => app.quit(), { hostPath: desktopHostPath });
   app.on('before-quit', () => {
     exiting = true;
     globalShortcut.unregisterAll();

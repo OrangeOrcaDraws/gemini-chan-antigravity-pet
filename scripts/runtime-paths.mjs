@@ -34,6 +34,7 @@ export const quotaSnapshotPath = join(runtime, 'quota-snapshot.json');
 export const contextSnapshotPath = join(runtime, 'context-snapshot.json');
 export const quotaRefreshPath = join(runtime, 'quota-refresh.json');
 export const desktopLauncherPath = join(runtime, 'desktop-launcher.json');
+export const desktopHostPath = join(runtime, 'desktop-host.json');
 export const desktopPidPath = join(runtime, 'desktop-pet.pid');
 export const desktopQuitPath = join(runtime, 'desktop-pet-quit.json');
 export const desktopRuntimeDir = join(runtime, 'desktop-runtime');
@@ -422,6 +423,10 @@ export function readContextRing() {
 
 export function setContextRing(visible) {
   return setPresentation('showContextRing', visible);
+}
+
+export function recordDesktopHost(path = desktopHostPath, { hostPid = process.ppid, sidecarPid = process.pid } = {}) {
+  writeJson(path, { hostPid, sidecarPid });
 }
 
 export function isConversationId(id) {

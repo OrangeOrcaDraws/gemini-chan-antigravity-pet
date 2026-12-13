@@ -12,7 +12,7 @@ import { SidecarApp, Response } from 'sidecar_sdk';
 import { findHostAppDataDir } from '../../scripts/context-engine.mjs';
 import {
   countRunningHookSessions, customQuotesPath, hookStatePath, quotaRefreshPath, quotaSnapshotPath, isConversationId,
-  claimRoutineGreeting, desktopMask, desktopRuntimeDir, desktopToyPath, displayKeys, readActiveConversation, readContextSnapshot, readHookState, readUnifiedConfig, reportVisibleConversation,
+  claimRoutineGreeting, desktopMask, desktopRuntimeDir, desktopToyPath, displayKeys, readActiveConversation, readContextSnapshot, readHookState, readUnifiedConfig, recordDesktopHost, reportVisibleConversation,
   readJson, readRegularText, setUnifiedConfig, settingsPath, toggleDesktopMask, withFileLock, writeAtomic, writeContextSnapshot, writeJson
 } from '../../scripts/runtime-paths.mjs';
 import { createContextSource } from './context.mjs';
@@ -31,6 +31,8 @@ try {
   const runtimeDir = dirname(desktopRuntimeDir);
   writeAtomic(join(runtimeDir, 'node-path'), process.execPath + '\n');
 } catch {}
+
+try { recordDesktopHost(); } catch {}
 
 if (process.platform === 'win32') {
   try {

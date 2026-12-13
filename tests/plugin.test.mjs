@@ -3937,6 +3937,29 @@ test('desktop parent watchdog ignores standalone launches and exits only after E
   stop();
 });
 
+test('watchDesktopParent rebinds to a restarted host and exits when the new host or sidecar dies', t => {
+  const { runtime } = bridge(t);
+  const hostPath = join(runtime, 'desktop-host.json');
+  writeJson(hostPath, { hostPid: 200, sidecarPid: 201 });
+  const dead = new Set();
+  const signal = pid => {
+    if (dead.has(pid)) throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+  };
+  let check;
+  let quits = 0;
+  const stop = watchDesktopParent('100', () => { quits++; }, {
+    hostPath, signal,
+    schedule(callback) { check = callback; return { unref() {} }; }
+  });
+  writeJson(hostPath, { hostPid: 300, sidecarPid: 301 });
+  check();
+  assert.equal(quits, 0);
+  dead.add(301);
+  check();
+  assert.equal(quits, 1);
+  stop();
+});
+
 test('dead and incomplete stale locks are reclaimed, while a live owner keeps its lock past two seconds', t => {
   const { runtime } = bridge(t);
   const config = join(runtime, 'unified-config.json');

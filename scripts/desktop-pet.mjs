@@ -2,16 +2,39 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join, normalize } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { desktopLauncherPath, desktopPidPath, desktopQuitPath, desktopRuntimeDir, readJson, runtimeDataDirectory, writeJson } from './runtime-paths.mjs';
+import { desktopHostPath, desktopLauncherPath, desktopPidPath, desktopQuitPath, desktopRuntimeDir, readJson, runtimeDataDirectory, writeJson } from './runtime-paths.mjs';
 
 export function validHostPid(pid) {
   return Number.isSafeInteger(pid) && pid > 1 && pid <= 0x7fffffff;
 }
 
-export function watchDesktopParent(value, quit, { signal = process.kill, schedule = setInterval } = {}) {
-  const pid = Number(value);
+function processAlive(pid, signal) {
+  if (!validHostPid(pid)) return false;
+  try { signal(pid, 0); }
+  catch (error) { return error.code === 'EPERM'; }
+  return true;
+}
+
+export function watchDesktopParent(value, quit, { signal = process.kill, schedule = setInterval, hostPath = null } = {}) {
+  let pid = Number(value);
   if (!validHostPid(pid) || pid === process.pid) return;
+  let trackedSidecarPid = null;
   const timer = schedule(() => {
+    if (hostPath) {
+      const record = readJson(hostPath);
+      if (validHostPid(record?.hostPid) && validHostPid(record?.sidecarPid) &&
+          record.hostPid !== process.pid && record.sidecarPid !== process.pid) {
+        if (processAlive(record.hostPid, signal) && processAlive(record.sidecarPid, signal)) {
+          pid = record.hostPid;
+          trackedSidecarPid = record.sidecarPid;
+          return;
+        }
+        if (record.hostPid === pid || record.sidecarPid === trackedSidecarPid) {
+          quit();
+          return;
+        }
+      }
+    }
     try { signal(pid, 0); }
     catch (error) { if (error.code === 'ESRCH') quit(); }
   }, 3000);
