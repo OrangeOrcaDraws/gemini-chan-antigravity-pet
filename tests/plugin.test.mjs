@@ -18,7 +18,7 @@ import { createContextReader, parseContext } from '../sidecars/gemini_chan/conte
 import { createConversationBubbles, createEventBubbles, createSleepTaps, createToyPlay, createPetPokes, toyCooldownMs } from '../sidecars/gemini_chan/interactions.mjs';
 import { clipTimeoutMs, createClipPlayback, createHookOneShots, createIdleCycle, oneShotMs } from '../sidecars/gemini_chan/idle.mjs';
 import { resolveVideo } from '../sidecars/gemini_chan/video-assets.mjs';
-import { clearDesktopRecord, createDesktopController, electronArgs, electronExecutable, liveDesktopInstance, watchDesktopParent } from '../scripts/desktop-pet.mjs';
+import { clearDesktopRecord, createDesktopController, currentDesktopHost, electronArgs, electronExecutable, launchDesktopDetached, liveDesktopInstance, watchDesktopParent } from '../scripts/desktop-pet.mjs';
 import { desktopMask, desktopPositionKeys, desktopScales, displayKeys, readActiveConversation, readHookState, readJson, readPresentation, readUnifiedConfig,
   reportVisibleConversation, resetDesktopPositions, resolveRuntimeDirectory, setPresentation, setUnifiedConfig, toggleDesktopMask, watchUnifiedConfig, weeklyQuotaDefaults, withFileLock, writeJson } from '../scripts/runtime-paths.mjs';
 import { actionLabel, contextTooltip, languages, normalizeLanguage, t as translate } from '../sidecars/gemini_chan/i18n.mjs';
@@ -109,7 +109,7 @@ test('all five desktop sizes appear in the drawer and size the window and its zo
   });
 });
 
-function runSidecarTest(t, script, { scopedHost = false, controlledClock = false, simulateWindows = false, beforeImport = '' } = {}) {
+function runSidecarTest(t, script, { scopedHost = false, controlledClock = false, simulateWindows = false, beforeImport = '', allowAutoStart = false } = {}) {
   const runtime = mkdtempSync(join(tmpdir(), 'gemini-side-'));
   t.after(() => rmSync(runtime, { recursive: true }));
   let pluginDir = root;
@@ -209,7 +209,7 @@ function runSidecarTest(t, script, { scopedHost = false, controlledClock = false
   `], {
     cwd: pluginDir,
     env: { ...process.env, HOME: runtime, USERPROFILE: runtime,
-      GEMINI_CHAN_DATA_DIR: runtime,
+      GEMINI_CHAN_DATA_DIR: runtime, GEMINI_CHAN_DISABLE_AUTOSTART: allowAutoStart ? '0' : '1',
       ANTIGRAVITY_EXECUTABLE_DATA_DIR: scopedHost ? join(runtime, 'host', 'sidecar_data', 'gemini-chan') : '' },
     encoding: 'utf8',
     timeout: 5000
@@ -1111,7 +1111,7 @@ function bridge(t) {
   const hook = (event, fields = {}, invalidInput) => {
     const result = spawnSync(process.execPath, [join(root, 'scripts/hook-bridge.mjs')], {
       input: invalidInput ?? JSON.stringify({ conversationId: 'test-session', hookEventName: event, ...fields }),
-      env: { ...process.env, GEMINI_CHAN_DATA_DIR: runtime },
+      env: { ...process.env, GEMINI_CHAN_DATA_DIR: runtime, GEMINI_CHAN_DISABLE_AUTOSTART: '1' },
       encoding: 'utf8',
       timeout: 2000
     });
@@ -1126,6 +1126,107 @@ function bridge(t) {
   hook.runtime = runtime;
   return hook;
 }
+
+test('auto-start launches desktop pet with Antigravity, respects dismissal and cooldown, and wires UI', t => {
+  const runtime = mkdtempSync(join(tmpdir(), 'gemini-autostart-'));
+  t.after(() => rmSync(runtime, { recursive: true, force: true }));
+  writeJson(join(runtime, 'unified-config.json'), { showPet: true, autoStartDesktop: true });
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { claimAutoStartAttempt, clearAutoStartDismissed, isAutoStartDismissed, markAutoStartDismissed, readJson, writeJson } from './scripts/runtime-paths.mjs';
+    import { maybeAutoStartDesktop } from './scripts/hook-bridge.mjs';
+    import { t } from './sidecars/gemini_chan/i18n.mjs';
+    const runtime = process.env.GEMINI_CHAN_DATA_DIR;
+    const configPath = join(runtime, 'unified-config.json');
+    const autoStartPath = join(runtime, 'desktop-autostart.json');
+    const pidPath = join(runtime, 'desktop-pet.pid');
+    let launches = 0;
+    let launchedHostPid;
+    const launcher = (_sibling, options) => { launches++; launchedHostPid = options.hostPid; return true; };
+    const hostPid = 4242;
+    const options = { configPath, autoStartPath, pidPath, launcher, signal: () => {}, hostPid };
+
+    // Auto-start is opt-in: an absent setting must never launch the pet.
+    writeJson(configPath, { showPet: true });
+    assert.equal(maybeAutoStartDesktop('SessionStart', 900_000, options), false);
+    assert.equal(launches, 0);
+    writeJson(configPath, { showPet: true, autoStartDesktop: true });
+
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_000_000, options), true);
+    assert.equal(launches, 1);
+    // The hook entry binds the pet to the Antigravity host PID so it exits
+    // when the host dies instead of becoming an orphan.
+    assert.equal(launchedHostPid, hostPid);
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_000_001, options), false);
+    assert.equal(launches, 1);
+    assert.ok(readJson(autoStartPath).lastAttemptAt === 1_000_000);
+
+    markAutoStartDismissed(null, autoStartPath, 1_060_000);
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_062_000, options), false);
+    assert.equal(maybeAutoStartDesktop('PreInvocation', 1_080_000, options), false);
+    assert.equal(launches, 1);
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_080_000, options), true);
+    assert.equal(launches, 2);
+    // 別の新しい hostPid では過去の抑止を引き継がない。
+    markAutoStartDismissed(7777, autoStartPath, 1_085_000);
+    assert.equal(isAutoStartDismissed(autoStartPath, 1_086_000, () => {}, 7777), true);
+    assert.equal(claimAutoStartAttempt(autoStartPath, 1_086_000, undefined, { currentHostPid: 7777, respectDismissal: true }), false);
+    assert.ok(readJson(autoStartPath).dismissedAt === 1_085_000);
+    assert.equal(isAutoStartDismissed(autoStartPath, 1_086_000, () => {}, 8888), false);
+    clearAutoStartDismissed(autoStartPath);
+    assert.equal(readJson(autoStartPath).dismissedAt, null);
+
+    // Windows: サイドカーの記録がない、または記録したプロセスが終わっていれば起動も試行の記録もしない。
+    const hostPath = join(runtime, 'desktop-host.json');
+    const windows = { ...options, hostPid: undefined, platform: 'win32', hostPath };
+    const before = readFileSync(autoStartPath, 'utf8');
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_095_000, windows), false);
+    writeJson(hostPath, { hostPid: 5151, sidecarPid: 5252 });
+    for (const dead of [5151, 5252]) {
+      const signal = pid => { if (pid === dead) throw Object.assign(new Error('gone'), { code: 'ESRCH' }); };
+      assert.equal(maybeAutoStartDesktop('SessionStart', 1_095_000, { ...windows, signal }), false);
+    }
+    assert.equal(readFileSync(autoStartPath, 'utf8'), before);
+    assert.equal(launches, 2);
+    // 両方生きていれば、hook の親ではなく記録された親に結び付ける。
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_095_000, windows), true);
+    assert.equal(launches, 3);
+    assert.equal(launchedHostPid, 5151);
+
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_100_000, {
+      ...options, env: { GEMINI_CHAN_DISABLE_AUTOSTART: '1' }
+    }), false);
+    writeJson(configPath, { showPet: true, autoStartDesktop: false });
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_100_000, options), false);
+    writeJson(configPath, { showPet: false, showQuotaRing: false, showContextRing: false, autoStartDesktop: true });
+    assert.equal(maybeAutoStartDesktop('SessionStart', 1_100_000, options), false);
+
+    const html = readFileSync(join('sidecars/gemini_chan/index.html'), 'utf8');
+    assert.match(html, /id="pref-autoStartDesktop"/);
+    const app = readFileSync(join('sidecars/gemini_chan/app.js'), 'utf8');
+    assert.match(app, /settingSwitches = \\[[^\\]]*'autoStartDesktop'/);
+    const desktop = readFileSync(join('desktop/main.mjs'), 'utf8');
+    assert.match(desktop, /shared\\('Auto-Start with Antigravity', 'autoStartDesktop'\\)/);
+    assert.match(desktop, /currentDesktopHost\\(process\\.env\\.GEMINI_CHAN_HOST_PID\\)/);
+    assert.match(desktop, /markAutoStartDismissed\\(hostPid\\)/);
+    // メニューとタスクバーのどちらで閉じても、閉じたことを記録する。
+    assert.match(desktop, /onClose: quitByUser/);
+    assert.match(desktop, /label\\('Close All Desktop Windows'\\), click: quitByUser/);
+    const sidecar = readFileSync(join('sidecars/gemini_chan/main.mjs'), 'utf8');
+    assert.match(sidecar, /recordDesktopHost\\(\\)/);
+    assert.match(sidecar, /GEMINI_CHAN_DISABLE_AUTOSTART !== '1'/);
+    assert.notEqual(t('zh', 'Auto-Start with Antigravity'), 'Auto-Start with Antigravity');
+  `], {
+    cwd: root,
+    env: { ...process.env, HOME: runtime, USERPROFILE: runtime,
+      GEMINI_CHAN_DATA_DIR: runtime, GEMINI_CHAN_DISABLE_AUTOSTART: '0' },
+    encoding: 'utf8',
+    timeout: 5000
+  });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+});
 
 test('desktop character loader resolves the shared assets and merges custom quotes', t => {
   const { runtime } = bridge(t);
@@ -2906,7 +3007,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
     language: 'zh', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
     side: 'right', scale: 1.2, skin: 'auto', quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false,
-    checkUpdates: true, autoMode: true, pinned: null, revision: 1,
+    checkUpdates: true, autoMode: true, autoStartDesktop: false, pinned: null, revision: 1,
     weeklyQuotaSegmentMode: 'schedule', weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0], weeklyQuotaSegments: 7
   });
   assert.equal(readPresentation(oldPresentation).showPet, false);
@@ -3935,6 +4036,74 @@ test('desktop parent watchdog ignores standalone launches and exits only after E
   check();
   assert.equal(quits, 1);
   stop();
+});
+
+test('watchDesktopParent rebinds to a restarted host and currentDesktopHost returns null for orphans', t => {
+  const { runtime } = bridge(t);
+  const hostPath = join(runtime, 'desktop-host.json');
+  writeJson(hostPath, { hostPid: 200, sidecarPid: 201 });
+  const dead = new Set();
+  const signal = pid => {
+    if (dead.has(pid)) throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+  };
+  assert.equal(currentDesktopHost(100, hostPath, signal), 200);
+  let check;
+  let quits = 0;
+  const stop = watchDesktopParent('100', () => { quits++; }, {
+    hostPath, signal,
+    schedule(callback) { check = callback; return { unref() {} }; }
+  });
+  writeJson(hostPath, { hostPid: 300, sidecarPid: 301 });
+  check();
+  assert.equal(quits, 0);
+  dead.add(301);
+  check();
+  assert.equal(quits, 1);
+  dead.add(300);
+  dead.add(100);
+  assert.equal(currentDesktopHost(100, hostPath, signal), null);
+  stop();
+});
+
+test('electronExecutable and launchDesktopDetached anchor executables to approved install roots', t => {
+  const { runtime } = bridge(t);
+  const approvedRoot = join(runtime, 'approved-runtime');
+  const unapprovedCheckout = join(runtime, 'unapproved-checkout');
+  const sibling = join(runtime, 'sibling-desktop');
+  const launcherPath = join(runtime, 'desktop-launcher.json');
+  const pidPath = join(runtime, 'desktop-pet.pid');
+  mkdirSync(sibling, { recursive: true });
+  writeJson(join(sibling, 'package.json'), {});
+  const makeElectron = dir => {
+    const bin = join(dir, 'node_modules', '.bin');
+    const electron = join(dir, 'node_modules', 'electron');
+    const dist = join(electron, 'dist');
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(dist, { recursive: true });
+    writeJson(join(dir, 'package.json'), {});
+    const exeName = process.platform === 'win32' ? 'electron.exe' : 'electron';
+    writeFileSync(join(bin, process.platform === 'win32' ? 'electron.cmd' : 'electron'), '');
+    writeFileSync(join(electron, 'path.txt'), exeName);
+    const exe = join(dist, exeName);
+    writeFileSync(exe, '', { mode: 0o755 });
+    return exe;
+  };
+  const unapprovedExe = makeElectron(unapprovedCheckout);
+  writeJson(launcherPath, { desktopDir: unapprovedCheckout });
+  assert.equal(electronExecutable(unapprovedCheckout, process.platform, { approvedRoots: [approvedRoot] }), undefined);
+  assert.equal(launchDesktopDetached(sibling, {
+    launcherPath, pidPath, runtimeDir: approvedRoot, signal: () => {},
+    launch: () => assert.fail('Unapproved checkout executable must not launch')
+  }), false);
+
+  const approvedExe = makeElectron(approvedRoot);
+  assert.equal(electronExecutable(approvedRoot, process.platform, { approvedRoots: [approvedRoot] }), approvedExe);
+  let launchedFile;
+  assert.equal(launchDesktopDetached(sibling, {
+    launcherPath, pidPath, runtimeDir: approvedRoot, signal: () => {},
+    launch(file) { launchedFile = file; return { once() {}, unref() {} }; }
+  }), true);
+  assert.equal(launchedFile, approvedExe);
 });
 
 test('dead and incomplete stale locks are reclaimed, while a live owner keeps its lock past two seconds', t => {
