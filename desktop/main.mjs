@@ -41,7 +41,7 @@ const mac = process.platform === 'darwin';
 const win = process.platform === 'win32';
 const x11 = process.platform === 'linux';
 const shapedInput = usesWindowShape(process.platform, process.env);
-const isWindowVisible = window => !window.isDestroyed() && window.isVisible();
+const isWindowVisible = window => Boolean(window && !window.isDestroyed() && window.isVisible());
 const validScreenPoint = point => Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
   Math.abs(point.x) <= 1_000_000 && Math.abs(point.y) <= 1_000_000;
 const visibilityShortcut = 'CommandOrControl+Shift+G';
@@ -167,10 +167,32 @@ async function start() {
   let exiting = false;
   const inputShape = shapedInput ? await connectX11InputShape() : null;
   const ringKinds = ['quota', 'context'];
+  const ringDisposeDelayMs = Math.max(0, Number(process.env.GEMINI_CHAN_RING_IDLE_MS ?? 15_000) || 0);
   const overlays = new Map();
   let windowsReady = false;
 
-  for (const kind of ['character', ...ringKinds]) {
+  function cancelRingDispose(overlay) {
+    if (!overlay?.hideDestroyTimer) return;
+    clearTimeout(overlay.hideDestroyTimer);
+    overlay.hideDestroyTimer = undefined;
+  }
+
+  function scheduleRingDispose(overlay) {
+    if (!overlay || overlay.kind === 'character' || overlay.hideDestroyTimer || exiting || overlay.disposing) return;
+    overlay.hideDestroyTimer = setTimeout(() => {
+      overlay.hideDestroyTimer = undefined;
+      if (exiting || overlay.disposing || drag?.overlay === overlay || overlay.window.isDestroyed() || overlay.window.isVisible()) return;
+      const visible = visibleDesktopElements(presentation, ringsRevealed);
+      if (visible[overlay.kind] && !overlayHidden) return;
+      overlay.disposing = true;
+      overlay.rejectLoad?.(new Error('Ring overlay disposed while hidden'));
+      overlays.delete(overlay.kind);
+      overlay.window.destroy();
+    }, ringDisposeDelayMs);
+    overlay.hideDestroyTimer.unref?.();
+  }
+
+  function createOverlayWindow(kind) {
     const window = new BrowserWindow({
       ...baseSize, title: character.name, icon: character.logoPath,
       transparent: true, backgroundColor: '#00000000', frame: false, hasShadow: false,
@@ -189,7 +211,7 @@ async function start() {
     page.on('render-process-gone', (_event, details) => {
       log('render-process-gone', { kind, ...details });
       overlay.rejectLoad?.(new Error('Renderer exited during load'));
-      if (windowsReady && !exiting && !overlay.loading && !overlay.failed) void loadWindow(overlay, true);
+      if (windowsReady && !exiting && !overlay.disposing && !overlay.loading && !overlay.failed) void loadWindow(overlay, true);
     });
     page.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       log('did-fail-load', { kind, code, description, url, isMainFrame });
@@ -202,11 +224,12 @@ async function start() {
     syncWindowLevel(window);
     input.poll();
     window.on('close', event => {
-      if (exiting) return;
+      if (exiting || overlay.disposing) return;
       event.preventDefault();
       if (window.isVisible()) hideElement(kind);
     });
     window.on('show', () => {
+      cancelRingDispose(overlay);
       if (x11 && overlay.calibrationPending && !drag) scheduleOverlayCalibration(overlay);
       input.invalidate();
       input.poll(screen.getCursorScreenPoint());
@@ -217,10 +240,18 @@ async function start() {
       input.poll();
     });
     window.on('closed', () => {
+      cancelRingDispose(overlay);
       clearOverlayCalibration(overlay);
       input.dispose();
       if (drag?.overlay === overlay) endDrag({ windowClosed: true });
     });
+    return overlay;
+  }
+
+  createOverlayWindow('character');
+  const initialVisible = visibleDesktopElements(presentation, ringsRevealed);
+  for (const kind of ringKinds) {
+    if (initialVisible[kind]) createOverlayWindow(kind);
   }
 
   const pet = overlays.get('character');
@@ -515,6 +546,7 @@ async function start() {
   function placeRing(kind, target, display, placement = placeRingWindow(target, display.workArea,
     presentation.scale, presentation.edgeInset)) {
     const overlay = overlays.get(kind);
+    if (!overlay || overlay.window.isDestroyed()) return;
     const { bounds, center, scale, ring } = placement;
     overlay.ringTargetBounds = bounds;
     overlay.ringBase = ring;
@@ -552,7 +584,8 @@ async function start() {
     nearEdge = petNearHorizontalEdge(position, side, windowScale, config, workArea);
     const rings = ringKinds.flatMap(kind => {
       const saved = presentation[desktopPositionKeys[kind]];
-      if (overlays.get(kind).window.isDestroyed() || drag?.overlay.kind === kind || (dragging && saved)) return [];
+      const ringOverlay = overlays.get(kind);
+      if (!ringOverlay || ringOverlay.window.isDestroyed() || drag?.overlay.kind === kind || (dragging && saved)) return [];
       const target = saved ?? dockedRingPoint(kind, position, side, windowScale, presentation);
       const display = saved ? screen.getDisplayNearestPoint(saved) : petDisplay;
       return [{ kind, target, display, displayId: display.id, workArea: display.workArea }];
@@ -568,6 +601,19 @@ async function start() {
   function syncVisibility() {
     if (!windowsReady || exiting) return;
     const visible = visibleDesktopElements(presentation, ringsRevealed);
+    if (!overlayHidden) {
+      let createdRing = false;
+      for (const kind of ringKinds) {
+        if (!visible[kind]) continue;
+        const existing = overlays.get(kind);
+        if (!existing || existing.window.isDestroyed()) {
+          const overlay = createOverlayWindow(kind);
+          createdRing = true;
+          void loadWindow(overlay);
+        }
+      }
+      if (createdRing) place();
+    }
     const requested = [...overlays.values()].filter(({ kind }) => visible[kind]);
     if (requested.length && requested.every(({ failed, window }) => failed || window.isDestroyed())) {
       app.quit();
@@ -579,13 +625,19 @@ async function start() {
       // A ready pet can start in the background and must still accept stop requests.
       if (visible[kind]) publishDesktopStatus();
       const show = visible[kind] && !overlayHidden && (settings.alwaysOnTop || hostActive !== false);
-      if (show && !window.isVisible()) {
-        input.poll(screen.getCursorScreenPoint());
-        window.showInactive();
-        page.send('pet:update', { ...stateFor(kind), overlayRestored: true });
-      } else if (!show && window.isVisible()) {
-        page.send('pet:dismiss-report');
-        window.hide();
+      if (show) {
+        cancelRingDispose(overlay);
+        if (!window.isVisible()) {
+          input.poll(screen.getCursorScreenPoint());
+          window.showInactive();
+          page.send('pet:update', { ...stateFor(kind), overlayRestored: true });
+        }
+      } else {
+        if (window.isVisible()) {
+          page.send('pet:dismiss-report');
+          window.hide();
+        }
+        if (kind !== 'character') scheduleRingDispose(overlay);
       }
     }
     syncInputTimer();
@@ -700,7 +752,7 @@ async function start() {
       compaction = undefined;
       compactionUntil = 0;
     }
-    if (compressed && (window.isVisible() || isWindowVisible(overlays.get('context').window))) {
+    if (compressed && (window.isVisible() || isWindowVisible(overlays.get('context')?.window))) {
       compaction = compressed;
       compactionUntil = now + oneShotMs;
       playSound('compaction');
@@ -1145,7 +1197,7 @@ async function start() {
       showPet: kind === 'character' && presentation.showPet,
       showQuotaRing: kind === 'quota' && presentation.showQuotaRing,
       showContext: kind === 'context' && presentation.showContextRing,
-      showCompactionOnPet: kind === 'character' && !isWindowVisible(overlays.get('context').window),
+      showCompactionOnPet: kind === 'character' && !isWindowVisible(overlays.get('context')?.window),
       hasClickRings: hasClickRings(presentation),
       systemPaused
     };
@@ -1347,6 +1399,7 @@ async function start() {
   const toyWatcher = watchFile(desktopToyPath, { interval: 100, persistent: false }, () => update());
   quotaPoller.start();
   app.once('before-quit', () => {
+    for (const overlay of overlays.values()) cancelRingDispose(overlay);
     configMonitor.close();
     toyWatcher.stop();
     quotaPoller.stop();
