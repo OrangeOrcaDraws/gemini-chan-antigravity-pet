@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, Tray, app, globalShortcut, ipcMain, nativeImage, protocol, screen } from 'electron';
+import { BrowserWindow, Menu, Tray, app, globalShortcut, ipcMain, nativeImage, powerMonitor, protocol, screen } from 'electron';
 import { watchHostFocus } from './host-focus.mjs';
 import { watchFile } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -19,7 +19,7 @@ import { contextTokenCount } from '../scripts/context-display.mjs';
 import { createActionPlayback, createTokenReward, dragAction, dragInteracts } from './action-playback.mjs';
 import { loadCharacter } from './character-loader.mjs';
 import { usesWindowShape } from './hit-test.mjs';
-import { createOverlayInput, popupOverlayMenu } from './overlay-input.mjs';
+import { createOverlayInput, nextInputPollInterval, popupOverlayMenu } from './overlay-input.mjs';
 import { connectX11InputShape } from './x11-input-shape.mjs';
 import { createTaskbarHost } from './taskbar-host.mjs';
 import { baseSize, desktopAnchorPoint, dockedRingPoint, petNearHorizontalEdge, placeDesktopWindow,
@@ -53,6 +53,7 @@ const groups = [
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'gemini-skin', privileges: { standard: true, stream: true } }]);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=128');
 if (x11) app.commandLine.appendSwitch('ozone-platform', 'x11');
 if (mac && !readUnifiedConfig().showDockIcon) app.dock?.hide();
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -154,6 +155,8 @@ async function start() {
   let updateTimer;
   let inputTimer;
   let inputInterval;
+  let lastCursorNear = false;
+  let systemPaused = false;
   let dockHideTimer;
   let heartbeatTimer;
   let quitTimer;
@@ -378,13 +381,20 @@ async function start() {
   }
 
   function pollInput() {
-    if (!windowsReady || exiting) return;
+    if (!windowsReady || exiting || systemPaused) return;
     const feather = isWindowVisible(window) && !drag?.character && current?.toy === 'feather';
     let cursor;
+    let cursorNear = false;
     for (const { window, input } of overlays.values()) {
       if (!input.nativeShapeActive && !window.isDestroyed() && window.isVisible()) {
-        input.poll(cursor ??= screen.getCursorScreenPoint());
+        cursor ??= screen.getCursorScreenPoint();
+        input.poll(cursor);
+        if (!cursorNear && input.isCursorNear(cursor)) cursorNear = true;
       }
+    }
+    if (cursorNear !== lastCursorNear) {
+      lastCursorNear = cursorNear;
+      syncInputTimer();
     }
     if (feather) pushCursor(cursor ?? screen.getCursorScreenPoint());
   }
@@ -394,11 +404,25 @@ async function start() {
     const feather = isWindowVisible(window) && !drag?.character && current?.toy === 'feather';
     const needsCursor = [...overlays.values()].some(({ window, input }) =>
       !window.isDestroyed() && window.isVisible() && !input.nativeShapeActive);
-    const interval = feather || needsCursor ? 15 : 250;
+    const interval = nextInputPollInterval({ feather, needsCursor, cursorNear: lastCursorNear, suspended: systemPaused });
     if (interval === inputInterval) return;
     clearInterval(inputTimer);
+    inputTimer = undefined;
     inputInterval = interval;
-    inputTimer = setInterval(pollInput, interval);
+    if (interval > 0) inputTimer = setInterval(pollInput, interval);
+  }
+
+  function setSystemPaused(paused) {
+    if (systemPaused === paused || exiting) return;
+    systemPaused = paused;
+    syncInputTimer();
+    if (!windowsReady) return;
+    if (!paused) update();
+    for (const overlay of overlays.values()) {
+      if (!overlay.loading && isWindowVisible(overlay.window) && !overlay.page.isCrashed()) {
+        overlay.page.send('pet:update', stateFor(overlay.kind));
+      }
+    }
   }
 
   function stopOverlayCalibrationTimer(overlay) {
@@ -1122,7 +1146,8 @@ async function start() {
       showQuotaRing: kind === 'quota' && presentation.showQuotaRing,
       showContext: kind === 'context' && presentation.showContextRing,
       showCompactionOnPet: kind === 'character' && !isWindowVisible(overlays.get('context').window),
-      hasClickRings: hasClickRings(presentation)
+      hasClickRings: hasClickRings(presentation),
+      systemPaused
     };
   }
 
@@ -1247,9 +1272,15 @@ async function start() {
   app.on('activate', restore);
   app.on('second-instance', restore);
   const stopWatchdog = watchDesktopParent(process.env.GEMINI_CHAN_HOST_PID, () => app.quit(), { hostPath: desktopHostPath });
+  const onSystemPause = () => setSystemPaused(true);
+  const onSystemResume = () => setSystemPaused(false);
+  for (const event of ['lock-screen', 'suspend']) powerMonitor?.on?.(event, onSystemPause);
+  for (const event of ['unlock-screen', 'resume']) powerMonitor?.on?.(event, onSystemResume);
   app.on('before-quit', () => {
     exiting = true;
     globalShortcut.unregisterAll();
+    for (const event of ['lock-screen', 'suspend']) powerMonitor?.off?.(event, onSystemPause);
+    for (const event of ['unlock-screen', 'resume']) powerMonitor?.off?.(event, onSystemResume);
     clearInterval(updateTimer);
     clearInterval(inputTimer);
     clearTimeout(dockHideTimer);
@@ -1310,6 +1341,7 @@ async function start() {
   // Only background reconciliation is throttled. Config and toy watchers
   // still call update directly, even while the overlays are hidden.
   updateTimer = setInterval(() => {
+    if (systemPaused) return;
     if (!overlayHidden || Date.now() - lastUpdate >= 2000) update();
   }, 300);
   const toyWatcher = watchFile(desktopToyPath, { interval: 100, persistent: false }, () => update());
