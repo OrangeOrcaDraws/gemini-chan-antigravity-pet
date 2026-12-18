@@ -5616,7 +5616,10 @@ writeFileSync('node_modules/electron/install.js', [
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(readFileSync(marker, 'utf8'), 'ran');
   const runtimeDir = join(runtime, 'desktop-runtime');
-  assert.equal(electronExecutable(runtimeDir), join(runtimeDir, 'node_modules', 'electron', 'dist', executableName));
+  const brandedName = process.platform === 'darwin'
+    ? join('Gemini-chan.app', 'Contents', 'MacOS', 'Gemini-chan')
+    : process.platform === 'linux' ? 'gemini-chan' : executableName;
+  assert.equal(electronExecutable(runtimeDir), join(runtimeDir, 'node_modules', 'electron', 'dist', brandedName));
 
   const runtimeFail = bridge(t).runtime;
   const failBins = join(runtimeFail, 'bin');
@@ -8038,4 +8041,28 @@ test('the overhead bubble leaves jumping clips extra headroom', () => {
   assert.equal(hasBubbleRoom(done, 'gemini'), false);
   assert.equal(hasBubbleRoom(done, 'claude'), true);
   assert.equal(hasBubbleRoom({ id: 'idle' }, 'claude'), false);
+});
+test('electronExecutable prefers branded Gemini-chan.exe on Windows when present', t => {
+  const { runtime } = bridge(t);
+  const rtDir = join(runtime, 'win-rt');
+  const distDir = join(rtDir, 'node_modules', 'electron', 'dist');
+  mkdirSync(join(rtDir, 'node_modules', '.bin'), { recursive: true });
+  mkdirSync(distDir, { recursive: true });
+  writeJson(join(rtDir, 'package.json'), {});
+  writeFileSync(join(rtDir, 'node_modules', '.bin', 'electron.cmd'), '');
+  writeFileSync(join(rtDir, 'node_modules', 'electron', 'path.txt'), 'electron.exe');
+  const rawExe = join(distDir, 'electron.exe');
+  writeFileSync(rawExe, '');
+  assert.equal(electronExecutable(rtDir, 'win32', { approvedRoots: [rtDir] }), rawExe);
+  const brandedExe = join(distDir, 'Gemini-chan.exe');
+  writeFileSync(brandedExe, '');
+  assert.equal(electronExecutable(rtDir, 'win32', { approvedRoots: [rtDir] }), brandedExe);
+  // Renamed mode: only Gemini-chan.exe exists with path.txt updated, no duplicate electron.exe.
+  rmSync(rawExe, { force: true });
+  writeFileSync(join(rtDir, 'node_modules', 'electron', 'path.txt'), 'Gemini-chan.exe');
+  assert.equal(electronExecutable(rtDir, 'win32', { approvedRoots: [rtDir] }), brandedExe);
+  // Unapproved executable names remain rejected.
+  writeFileSync(join(distDir, 'other.exe'), '');
+  writeFileSync(join(rtDir, 'node_modules', 'electron', 'path.txt'), 'other.exe');
+  assert.equal(electronExecutable(rtDir, 'win32', { approvedRoots: [rtDir] }), undefined);
 });

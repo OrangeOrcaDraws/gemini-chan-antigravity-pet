@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { brandElectronRuntime } from './brand-electron.mjs';
 import { electronExecutable } from './desktop-pet.mjs';
 import { desktopRuntimeDir, writeJson } from './runtime-paths.mjs';
 
@@ -26,8 +27,10 @@ if (result.error || result.status !== 0) {
     if (download.error) console.error(download.error.message);
     process.exitCode = download.status || 1;
   } else {
+    brandElectronRuntime(desktopRuntimeDir, { installRcedit: true });
     console.log('Electron is ready. Toggle Desktop Pet in Antigravity.');
   }
 } else {
+  brandElectronRuntime(desktopRuntimeDir, { installRcedit: true });
   console.log('Electron is ready. Toggle Desktop Pet in Antigravity.');
 }
