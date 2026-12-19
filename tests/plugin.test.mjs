@@ -1692,7 +1692,9 @@ test('installer copies plugin and desktop sources without Electron dependencies'
   assert.ok(existsSync(join(installed, 'desktop/main.mjs')));
   assert.ok(existsSync(join(installed, 'scripts/context-engine.mjs')));
   assert.ok(existsSync(join(installed, 'scripts/context-display.mjs')));
-  assert.deepEqual(readFileSync(join(installed, 'README.vi.md')), readFileSync(join(root, 'README.vi.md')));
+  for (const readme of ['README.md', 'README.zh-CN.md', 'README.zh-TW.md', 'README.ja.md', 'README.vi.md']) {
+    assert.deepEqual(readFileSync(join(installed, readme)), readFileSync(join(root, readme)));
+  }
   for (const file of ['x-demo-54s.webp', 'states-showcase.png']) {
     const relative = join('docs', 'images', file);
     assert.deepEqual(readFileSync(join(installed, relative)), readFileSync(join(root, relative)));
