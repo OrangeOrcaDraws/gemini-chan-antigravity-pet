@@ -8039,3 +8039,32 @@ test('the overhead bubble leaves jumping clips extra headroom', () => {
   assert.equal(hasBubbleRoom(done, 'claude'), true);
   assert.equal(hasBubbleRoom({ id: 'idle' }, 'claude'), false);
 });
+
+test('desktop adapter follows fresh same-character sidecar pose and falls back when stale, mismatched, or covered', t => {
+  const { runtime } = bridge(t);
+  const stateFile = join(runtime, 'state.json');
+  const poseFile = join(runtime, 'sidecar-pose.json');
+  const character = loadCharacter({ ...characterPack, characterId: 'gemini' });
+  let now = 1_700_000_000_000;
+  const adapter = createAntigravityAdapter(character, {
+    stateFile, quotaFile: join(runtime, 'quota.json'), refreshFile: join(runtime, 'refresh.json'),
+    contextFile: join(runtime, 'context.json'), poseFile, clock: () => now, random: () => 0.99
+  });
+
+  // Fresh matching sidecar pose is mirrored directly by the desktop adapter.
+  writeJson(poseFile, { characterId: 'gemini', actionId: 'coffee', at: now - 1000 });
+  assert.equal(adapter.snapshot(false, 'gemini:5h', false, false).pose, 'coffee');
+
+  // Local foreground clip (covered = true) is not overwritten by the sidecar pose.
+  assert.notEqual(adapter.snapshot(false, 'gemini:5h', false, true).pose, 'coffee');
+
+  // Mismatched character falls back to the local scheduler.
+  writeJson(poseFile, { characterId: 'claude', actionId: 'coffee', at: now });
+  assert.equal(adapter.snapshot(false, 'gemini:5h', false, false).pose, 'idle');
+
+  // Stale pose (>15s) or unknown action falls back to the local scheduler.
+  writeJson(poseFile, { characterId: 'gemini', actionId: 'coffee', at: now - 20_000 });
+  assert.equal(adapter.snapshot(false, 'gemini:5h', false, false).pose, 'idle');
+  writeJson(poseFile, { characterId: 'gemini', actionId: 'not_a_real_action', at: now });
+  assert.equal(adapter.snapshot(false, 'gemini:5h', false, false).pose, 'idle');
+});
