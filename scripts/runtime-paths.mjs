@@ -38,6 +38,7 @@ export const desktopLauncherPath = join(runtime, 'desktop-launcher.json');
 export const desktopPidPath = join(runtime, 'desktop-pet.pid');
 export const desktopQuitPath = join(runtime, 'desktop-pet-quit.json');
 export const desktopAutoStartPath = join(runtime, 'desktop-autostart.json');
+export const sidecarPosePath = join(runtime, 'sidecar-pose.json');
 export const desktopHostPath = join(runtime, 'desktop-host.json');
 export const desktopRuntimeDir = join(runtime, 'desktop-runtime');
 
