@@ -41,7 +41,7 @@ import { connectX11InputShape, encodeQueryExtension, encodeResetInputShape, enco
 import { bindRingPopover, contextRingReadout } from '../desktop/ring-popover.mjs';
 import { characterHitRegions, desktopWindowSize, dockedRingPoint, petNearHorizontalEdge, placeDesktopWindow,
   placeRingWindow, positionForSideChange, ringRadius, ringReportPlacement, sidebarWidth, visibleDesktopElements } from '../desktop/layout.mjs';
-import { createOverlayInput, popupOverlayMenu } from '../desktop/overlay-input.mjs';
+import { createOverlayInput, cursorNearBounds, nextInputPollInterval, popupOverlayMenu } from '../desktop/overlay-input.mjs';
 import { createTaskbarHost } from '../desktop/taskbar-host.mjs';
 import { createLogger } from '../desktop/logger.mjs';
 import { formatQuotaAlert, formatQuotaReport, trackQuotaStep } from '../desktop/quota.mjs';
@@ -6439,6 +6439,7 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
     });
     const handlers = new Map();
     export const ipcMain = Object.assign(new EventEmitter(), { handle: (name, handler) => handlers.set(name, handler) });
+    export const powerMonitor = new EventEmitter();
     const primary = { id: 1, scaleFactor: 1, workArea: { x: 0, y: 24, width: 1200, height: 800 } };
     const secondary = { id: 2, scaleFactor: 1, workArea: { x: 1200, y: 24, width: 900, height: 800 } };
     export const screen = Object.assign(new EventEmitter(), {
@@ -6498,6 +6499,12 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
       setWindowButtonVisibility() {}
       setAlwaysOnTop(enabled, level) { this.level = enabled && level; }
       setSkipTaskbar() {}
+      destroy() {
+        if (this.destroyed) return;
+        this.destroyed = true;
+        this.visible = false;
+        this.emit('closed');
+      }
     }
     export class Tray extends EventEmitter { setToolTip() {} setContextMenu() {} }
     export const Menu = { buildFromTemplate: items => ({ items,
@@ -6507,7 +6514,7 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
       register(_shortcut, callback) { this.toggle = callback; return true; },
       unregisterAll() {}
     };
-    export const nativeImage = { createFromPath: () => ({ resize: () => ({ toPNG() {}, addRepresentation() {} }) }) };
+    export const nativeImage = { createFromPath: () => ({ resize: () => ({ addRepresentation() {}, toPNG: () => Buffer.alloc(0) }) }) };
   `;
   const electronUrl = 'data:text/javascript,' + encodeURIComponent(electron);
   const shapeUrl = 'data:text/javascript,' + encodeURIComponent(`
@@ -6550,7 +6557,7 @@ function runDesktopMain(t, config, scenario, firstLoads = {}, beforeImport = '')
     import { setTimeout as delay } from 'node:timers/promises';
     Object.defineProperty(process, 'platform', { value: 'linux' });
     register(${JSON.stringify('data:text/javascript,' + encodeURIComponent(loader))});
-    const { app, Menu, windows, screen, globalShortcut, protocol } = await import('electron');
+    const { app, Menu, windows, screen, globalShortcut, powerMonitor, protocol } = await import('electron');
     const { setUnifiedConfig, readUnifiedConfig, writeJson, readJson, desktopToyPath, desktopPidPath, unifiedConfigPath } =
       await import('./scripts/runtime-paths.mjs');
     assert.ok(setUnifiedConfig(${JSON.stringify(config)}));
@@ -6661,10 +6668,10 @@ test('feather gets cursor positions with native Wayland input in one-window and 
         x: (point.x - cat.bounds.x) / cat.scale, y: (point.y - cat.bounds.y) / cat.scale
       });
     };
-    assert.equal(quota.visible || context.visible, false);
+    assert.equal(Boolean(windows.get('quota')?.visible || windows.get('context')?.visible), false);
     await verify({ x: 744, y: 700 });
     assert.ok(setUnifiedConfig({ showQuotaRing: true, showContextRing: true }));
-    await eventually(() => quota.visible && context.visible);
+    await eventually(() => windows.get('quota')?.visible && windows.get('context')?.visible);
     await verify({ x: 640, y: 550 });
   `);
 });
@@ -7181,7 +7188,7 @@ test('closing an X11 ring during movement cancels the drag and lets the pet star
 test('desktop reloads a crashed renderer twice and quits cleanly when the only requested window cannot recover', t => {
   runDesktopMain(t, { showPet: false, showQuotaRing: true, showContextRing: false }, `
     assert.equal(quota.visible, true);
-    assert.equal(cat.visible || context.visible, false);
+    assert.equal(Boolean(cat.visible || windows.get('context')?.visible), false);
     quota.crash();
     await eventually(() => quota.loads === 2 && quota.visible);
     assert.equal(app.quitting, undefined);
@@ -7370,20 +7377,21 @@ test('the overlay menus hide just their own elements and close all from any wind
       item.click();
     };
     assert.ok(cat.visible && context.visible);
-    assert.equal(quota.visible, false);
+    assert.equal(Boolean(windows.get('quota')?.visible), false);
     clickMenu(cat, items => {
       assert.equal(items[0].label, '隐藏猫娘');
       return items[0];
     });
     assert.equal(cat.visible, false);
-    assert.ok(quota.visible && context.visible);
+    await eventually(() => windows.get('quota')?.visible && context.visible);
     assert.equal(readUnifiedConfig().quotaRingDisplay, 'click');
 
-    clickMenu(quota, items => {
+    const quotaRing = windows.get('quota');
+    clickMenu(quotaRing, items => {
       assert.equal(items[0].label, '隐藏用量圆盘');
       return items[0];
     });
-    assert.equal(quota.visible, false);
+    assert.equal(quotaRing.visible, false);
     assert.equal(context.visible, true);
     assert.equal(app.quitting, undefined);
     clickMenu(context, items => {
@@ -7421,7 +7429,7 @@ test('one independent ring report closes when its sibling opens a report', t => 
 });
 
 test('failed initial window loads share the two reloads and leave healthy overlays running', t => {
-  runDesktopMain(t, { showPet: false, showQuotaRing: false }, `
+  runDesktopMain(t, { showPet: false, showQuotaRing: true }, `
     await eventually(() => quota.loads === 3 && context.loads === 2);
     assert.equal(quota.visible, false);
     assert.equal(context.visible, true);
@@ -8038,4 +8046,51 @@ test('the overhead bubble leaves jumping clips extra headroom', () => {
   assert.equal(hasBubbleRoom(done, 'gemini'), false);
   assert.equal(hasBubbleRoom(done, 'claude'), true);
   assert.equal(hasBubbleRoom({ id: 'idle' }, 'claude'), false);
+});
+
+test('desktop input polling backs off when cursor is far and pauses on screen lock', t => {
+  const bounds = { x: 100, y: 200, width: 120, height: 140 };
+  assert.equal(cursorNearBounds({ x: 150, y: 250 }, bounds, 64), true);
+  assert.equal(cursorNearBounds({ x: 40, y: 250 }, bounds, 64), true);
+  assert.equal(cursorNearBounds({ x: 20, y: 250 }, bounds, 64), false);
+  assert.equal(nextInputPollInterval({ suspended: true, feather: true, needsCursor: true, cursorNear: true }), 0);
+  assert.equal(nextInputPollInterval({ feather: true, needsCursor: true, cursorNear: false }), 15);
+  assert.equal(nextInputPollInterval({ needsCursor: true, cursorNear: true }), 15);
+  assert.equal(nextInputPollInterval({ needsCursor: true, cursorNear: false }), 180);
+  assert.equal(nextInputPollInterval({ needsCursor: false, cursorNear: false }), 250);
+
+  runDesktopMain(t, { showQuotaRing: false, showContextRing: false }, `
+    await eventually(() => interval === 180 || interval === 15);
+    screen.point = { x: 0, y: 0 };
+    await eventually(() => interval === 180);
+    screen.point = { x: cat.bounds.x + 10, y: cat.bounds.y + 10 };
+    await eventually(() => interval === 15);
+    powerMonitor.emit('lock-screen');
+    assert.equal(cat.messages.get('pet:update').systemPaused, true);
+    powerMonitor.emit('unlock-screen');
+    assert.equal(cat.messages.get('pet:update').systemPaused, false);
+  `, {}, `
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    let interval;
+    const schedule = globalThis.setInterval;
+    globalThis.setInterval = (callback, ms, ...args) => {
+      if (callback.name === 'pollInput') interval = ms;
+      return schedule(callback, ms, ...args);
+    };
+  `);
+});
+
+test('hidden and click-only ring overlays are created lazily on demand and disposed after idle hide', t => {
+  runDesktopMain(t, { showPet: true, showQuotaRing: true, showContextRing: true, quotaRingDisplay: 'click', contextRingDisplay: 'click' }, `
+    assert.equal(windows.has('quota'), false);
+    assert.equal(windows.has('context'), false);
+    cat.send('headpat');
+    await eventually(() => windows.get('quota')?.visible && windows.get('context')?.visible);
+    const firstQuota = windows.get('quota');
+    const firstContext = windows.get('context');
+    cat.send('headpat');
+    await eventually(() => firstQuota.isDestroyed() && firstContext.isDestroyed());
+    cat.send('headpat');
+    await eventually(() => windows.get('quota')?.visible && windows.get('quota') !== firstQuota);
+  `, {}, `process.env.GEMINI_CHAN_RING_IDLE_MS = '30';`);
 });
