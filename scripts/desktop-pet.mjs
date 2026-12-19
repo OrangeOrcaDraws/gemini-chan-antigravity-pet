@@ -98,9 +98,13 @@ export function electronExecutable(directory, platform = process.platform, { app
     const name = normalize(readFileSync(join(electron, 'path.txt'), 'utf8').trim());
     // Launch the npm package's executable directly, including on Windows where
     // the .cmd wrapper would require a shell and would expose the wrong PID.
-    const expected = platform === 'darwin' ? join('Electron.app', 'Contents', 'MacOS', 'Electron')
-      : platform === 'win32' ? 'electron.exe' : 'electron';
-    if (name !== expected || !statSync(shim).isFile() ||
+    const brandedRel = platform === 'win32' ? 'Gemini-chan.exe'
+      : platform === 'darwin' ? join('Gemini-chan.app', 'Contents', 'MacOS', 'Gemini-chan')
+        : 'gemini-chan';
+    const expected = platform === 'darwin'
+      ? [join('Electron.app', 'Contents', 'MacOS', 'Electron'), brandedRel]
+      : platform === 'win32' ? ['electron.exe', brandedRel] : ['electron', brandedRel];
+    if (!expected.includes(name) || !statSync(shim).isFile() ||
         !statSync(join(directory, 'package.json')).isFile()) return;
     const executable = join(electron, 'dist', name);
     if (!statSync(executable).isFile()) return;
@@ -122,6 +126,21 @@ export function electronExecutable(directory, platform = process.platform, { app
       if (!allowed) return;
     }
     accessSync(binary, platform === 'win32' ? constants.F_OK : constants.X_OK);
+    if (brandedRel && name !== brandedRel) {
+      const branded = join(electron, 'dist', brandedRel);
+      try {
+        if (statSync(branded).isFile()) {
+          const realBranded = realpathSync(branded);
+          const rootOk = !Array.isArray(approvedRoots) || approvedRoots.some(root => {
+            try { return withinDirectory(realpathSync(root), realBranded); } catch { return false; }
+          });
+          if (withinDirectory(packageDir, realBranded) && rootOk) {
+            accessSync(realBranded, platform === 'win32' ? constants.F_OK : constants.X_OK);
+            return branded;
+          }
+        }
+      } catch {}
+    }
     return executable;
   } catch {
     // Native-only installs and incomplete npm installs are normal.
