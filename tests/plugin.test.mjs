@@ -55,7 +55,7 @@ test('plugin metadata and sidecar entry point match the native schemas', () => {
   assert.equal(plugin.$schema, 'https://antigravity.google/schemas/v1/plugin.json');
   assert.equal(plugin.name, 'gemini-chan');
   assert.equal(plugin.displayName, 'Gemini-chan');
-  assert.equal(plugin.version, '2.0.0');
+  assert.equal(plugin.version, '2.1.0');
   assert.match(plugin.description, /English \/ 简体中文 \/ 繁體中文 \/ 日本語/);
   assert.equal(read('package.json').version, plugin.version);
   assert.equal(read('desktop/package.json').version, plugin.version);
@@ -3279,8 +3279,8 @@ test('sidebar palette defaults to Google and persists independently of display s
   const directory = mkdtempSync(join(tmpdir(), 'gemini-palette-'));
   t.after(() => rmSync(directory, { recursive: true }));
   const path = join(directory, 'unified-config.json');
-  assert.equal(readUnifiedConfig(path).sidebarPalette, 'google');
-  for (const sidebarPalette of ['native', 'aurora', 'sakura', 'google']) {
+  assert.equal(readUnifiedConfig(path).sidebarPalette, 'auto');
+  for (const sidebarPalette of ['auto', 'carbon', 'neon', 'helium', 'native', 'aurora', 'sakura', 'google']) {
     assert.ok(setUnifiedConfig({ sidebarPalette }, path));
     assert.ok(setUnifiedConfig({ language: 'ja' }, path));
     assert.equal(setUnifiedConfig({ sidebarPalette: 'unknown' }, path), false);
@@ -3303,7 +3303,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
     showPet: false, showQuotaRing: true, showContextRing: false, lastActiveDesktopMask: 2,
     quotaRingDisplay: 'always', contextRingDisplay: 'hidden', edgeInset: 0, ignoreReducedMotion: false, showDockIcon: false,
     characterPosition: { x: 326, y: 273 }, quotaRingPosition: null, contextRingPosition: null,
-    language: 'zh', apiProvider: 'auto', apiPeriod: 'weekly', sidebarPalette: 'google', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
+    language: 'zh', apiProvider: 'auto', apiPeriod: 'weekly', sidebarPalette: 'auto', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
     side: 'right', scale: 1.2, skin: 'auto', claudeSkin: 'auto', characterMode: 'auto', defaultCharacter: 'gemini',
     quotaSelection: 'claude:weekly', contextRingMode: 'percent',
     showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false, showAllModelQuotas: false,
