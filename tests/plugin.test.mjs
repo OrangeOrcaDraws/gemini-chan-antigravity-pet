@@ -1692,7 +1692,7 @@ test('installer copies plugin and desktop sources without Electron dependencies'
   assert.ok(existsSync(join(installed, 'desktop/main.mjs')));
   assert.ok(existsSync(join(installed, 'scripts/context-engine.mjs')));
   assert.ok(existsSync(join(installed, 'scripts/context-display.mjs')));
-  for (const readme of ['README.md', 'README.zh-CN.md', 'README.zh-TW.md', 'README.ja.md', 'README.vi.md']) {
+  for (const readme of ['README.md', 'README.zh-CN.md', 'README.zh-TW.md', 'README.ja.md', 'README.ko.md', 'README.vi.md']) {
     assert.deepEqual(readFileSync(join(installed, readme)), readFileSync(join(root, readme)));
   }
   for (const file of ['x-demo-54s.webp', 'states-showcase.png']) {
@@ -2475,10 +2475,14 @@ test('quota alarms fire below 20% and only matching pools can trigger a refill',
 test('countdown and percentage render readable thresholds', () => {
   const now = Date.parse('2026-12-06T10:00:00.000Z');
   assert.equal(formatCountdown(early, now), 'Resets in 4h 21m');
+  assert.equal(formatCountdown(early, now, 'ko'), '4시간 21분 후 초기화');
   assert.equal(formatCountdown('2026-12-06T10:00:01.000Z', now), 'Resets in <1m');
+  assert.equal(formatCountdown('2026-12-06T10:00:01.000Z', now, 'ko'), '1분 미만 후 초기화');
   assert.equal(formatCountdown('2026-12-06T10:00:00.000Z', now), 'Reset due');
+  assert.equal(formatCountdown('2026-12-06T10:00:00.000Z', now, 'ko'), '초기화 대기 중');
   assert.equal(formatCountdown(null, now), null);
   assert.equal(formatCountdown('2026-12-12T18:21:30.000Z', now), 'Resets in 6d 8h');
+  assert.equal(formatCountdown('2026-12-12T18:21:30.000Z', now, 'ko'), '6일 8시간 후 초기화');
   assert.equal(formatPercent(0.988), '99%');
   assert.equal(formatPercent(0.145), '15%');
   assert.equal(formatPercent(1), '100%');
@@ -3228,20 +3232,25 @@ test('toy selection gates chase, lets work interrupt it and throttles toy bubble
   assert.equal(toy.kind, null);
 });
 
-test('all 37 actions and interaction pools have copy in all four languages', () => {
+test('all 37 actions and interaction pools have copy in all five languages', () => {
   const actions = read('sidecars/gemini_chan/actions.json');
   const en = read('sidecars/gemini_chan/quotes.json');
   const zh = read('sidecars/gemini_chan/quotes-zh.json');
   const zhTw = read('sidecars/gemini_chan/quotes-zh-TW.json');
   const ja = read('sidecars/gemini_chan/quotes-ja.json');
+  const ko = read('sidecars/gemini_chan/quotes-ko.json');
   const custom = {
     states: { idle: ['Custom purr'] }, ambient: ['Custom whisper'],
-    languages: { 'zh-TW': { states: { idle: ['追加台詞'] } }, ja: { states: { idle: ['追加の台詞'] } } }
+    languages: {
+      'zh-TW': { states: { idle: ['追加台詞'] } },
+      ja: { states: { idle: ['追加の台詞'] } },
+      ko: { states: { idle: ['추가 대사'] } }
+    }
   };
-  const books = mergeLocalizedQuotes(actions.map(action => action.id), en, { zh, 'zh-TW': zhTw, ja }, custom);
+  const books = mergeLocalizedQuotes(actions.map(action => action.id), en, { zh, 'zh-TW': zhTw, ja, ko }, custom);
   for (const [language, book] of Object.entries(books)) {
     assert.equal(Object.keys(book.states).length, 37);
-    const script = { en: /[a-z]/i, zh: /\p{Script=Han}/u, 'zh-TW': /\p{Script=Han}/u, ja: /\p{Script=Hiragana}/u }[language];
+    const script = { en: /[a-z]/i, zh: /\p{Script=Han}/u, 'zh-TW': /\p{Script=Han}/u, ja: /\p{Script=Hiragana}/u, ko: /\p{Script=Hangul}/u }[language];
     assert.ok(book.ambient.length >= 8);
     assert.match(book.ambient.join(' '), script);
     for (const action of actions) {
@@ -3264,14 +3273,25 @@ test('all 37 actions and interaction pools have copy in all four languages', () 
       assert.match(toy.approach('idle', 0, true, language).text, script);
     }
   }
+  const claudeEn = read('assets/characters/claude/quotes.json');
+  const claudeKo = read('assets/characters/claude/quotes-ko.json');
+  assert.deepEqual(Object.keys(claudeKo.states), Object.keys(claudeEn.states));
+  for (const lines of Object.values(claudeKo.states)) assert.match(lines.join(' '), /\p{Script=Hangul}/u);
+  assert.match(claudeKo.ambient.join(' '), /\p{Script=Hangul}/u);
+  assert.match(claudeKo.pout.work, /\p{Script=Hangul}/u);
+  assert.match(claudeKo.pout.idle, /\p{Script=Hangul}/u);
+  assert.match(claudeKo.greetings.morning.join(' '), /\p{Script=Hangul}/u);
+  assert.match(claudeKo.greetings.late_night.join(' '), /\p{Script=Hangul}/u);
   assert.ok(books.en.states.idle.includes('Custom purr'));
   assert.ok(books.en.ambient.includes('Custom whisper'));
   assert.ok(books['zh-TW'].states.idle.includes('追加台詞'));
   assert.ok(books.ja.states.idle.includes('追加の台詞'));
+  assert.ok(books.ko.states.idle.includes('추가 대사'));
   assert.ok(!books.zh.states.idle.includes('Custom purr'));
-  assert.deepEqual(Object.keys(languages), ['en', 'zh', 'zh-TW', 'ja']);
+  assert.deepEqual(Object.keys(languages), ['en', 'zh', 'zh-TW', 'ja', 'ko']);
   assert.deepEqual(Object.keys(languages).map(lang => translate(lang, 'Desktop Pet')),
-    ['Desktop Pet', '桌宠', '桌寵', 'デスクトップペット']);
+    ['Desktop Pet', '桌宠', '桌寵', 'デスクトップペット', '데스크톱 펫']);
+  assert.equal(normalizeLanguage('ko-KR'), 'ko');
   assert.equal(normalizeLanguage('EN'), 'en');
 });
 
@@ -3471,15 +3491,17 @@ test('weekly quota day traversal survives a local midnight skipped by daylight s
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('weekly quota settings, weekday labels and usage copy cover all four locales', () => {
+test('weekly quota settings, weekday labels and usage copy cover all five locales', () => {
   assert.equal(normalizeLanguage('zh-CN'), 'zh');
+  assert.equal(normalizeLanguage('ko-KR'), 'ko');
   const keys = ['Weekly quota segments', 'Off', 'Weekly days', 'Custom segments', 'Segments',
     'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   for (const [locale, [weekdays, guide, singular, ahead, over]] of Object.entries({
     en: ['MTWTFSS', 'Today’s floor: keep 43% for 3 more days', 'Today’s floor: keep 14% for 1 more day', 'Today +5%', 'Over −5%'],
     'zh-CN': ['一二三四五六日', '今日底线：留 43% 给后续 3 天', '今日底线：留 14% 给后续 1 天', '今日余 +5%', '超支 −5%'],
     'zh-TW': ['一二三四五六日', '今日底線：留 43% 給後續 3 天', '今日底線：留 14% 給後續 1 天', '今日餘 +5%', '超支 −5%'],
-    ja: ['月火水木金土日', '今日の目安：残り3日分に 43% を確保', '今日の目安：残り1日分に 14% を確保', '今日の余裕 +5%', '超過 −5%']
+    ja: ['月火水木金土日', '今日の目安：残り3日分に 43% を確保', '今日の目安：残り1日分に 14% を確保', '今日の余裕 +5%', '超過 −5%'],
+    ko: ['월화수목금토일', '오늘 기준선: 남은 3일용으로 43% 확보', '오늘 기준선: 남은 1일용으로 14% 확보', '오늘 여유 +5%', '초과 −5%']
   })) {
     for (const key of keys) {
       const translated = translate(locale, key);
@@ -3839,7 +3861,7 @@ test('desktop shares the 90s work lease and keeps logical work separate from sil
   assert.equal(playback.resolve(rotated), 'brainstorm');
   assert.equal(rotated.work, 'thinking');
   assert.equal(announce(rotated, now), null);
-  for (const [language, thinkingLine] of [['en', /thinking/], ['zh', /思路/], ['zh-TW', /思路/], ['ja', /考え中/]]) {
+  for (const [language, thinkingLine] of [['en', /thinking/], ['zh', /思路/], ['zh-TW', /思路/], ['ja', /考え中/], ['ko', /생각 중/]]) {
     const reaction = createPetPokes().react(rotated.work, now, language);
     assert.equal(reaction.id, 'sweat');
     assert.match(reaction.text, thinkingLine);
@@ -3892,6 +3914,7 @@ test('feeding is a localized one-shot and errors take priority', () => {
   assert.equal(translate('zh', 'Feed Tokens'), '投喂 Token');
   assert.equal(translate('zh-TW', 'Feed Tokens'), '投餵 Token');
   assert.equal(translate('ja', 'Feed Tokens'), 'トークンをあげる');
+  assert.equal(translate('ko', 'Feed Tokens'), '토큰 간식 주기');
   const playback = createActionPlayback({ lockAction: true, pinned: 'coding' }, () => 100);
   const { oneShot } = actions.find(action => action.id === 'eat_tokens');
   playback.select('eat_tokens', { oneShot });
@@ -4732,6 +4755,7 @@ test('compaction announces only increases within one conversation and uses local
   assert.equal(contextRingReadout({ available: true, usedPct: 50, usedTokens: 92_000 }, 'percent', 'zh').secondary, '上下文');
   assert.equal(contextRingReadout({ available: true, usedPct: 50, usedTokens: 92_000 }, 'percent', 'zh-TW').secondary, '上下文');
   assert.equal(contextRingReadout({ available: true, usedPct: 50, usedTokens: 92_000 }, 'percent', 'ja').secondary, '文脈');
+  assert.equal(contextRingReadout({ available: true, usedPct: 50, usedTokens: 92_000 }, 'percent', 'ko').secondary, '컨텍스트');
 });
 
 test('one sleeping tap keeps the nap, two quick taps wake and new work wakes independently', t => {
@@ -4831,7 +4855,7 @@ test('desktop setup prepares an independent runtime and launches the installed p
 
 test('sidebar renders desktop control and update preferences and wires their actions', async t => {
   assert.deepEqual(Object.keys(languages).map(lang => translate(lang, 'Show Desktop Controls')), [
-    'Show Desktop Controls', '显示桌宠控件', '顯示桌寵控制項', 'デスクトップ操作を表示'
+    'Show Desktop Controls', '显示桌宠控件', '顯示桌寵控制項', 'デスクトップ操作を表示', '데스크톱 컨트롤 표시'
   ]);
   const html = readFileSync(join(root, 'sidecars/gemini_chan/index.html'), 'utf8');
   assert.match(html, /id="pref-showSidecarDesktopControls"/);
@@ -5334,11 +5358,11 @@ test('sidebar renders desktop control and update preferences and wires their act
     assert.equal(get('update-command').hidden, false);
     assert.equal(get('update-command').value, update.command);
 
-    const switchLabel = ['Check for updates', '检查新版本', '檢查新版本', 'アップデート確認'];
-    const manualLabel = ['Check now', '立即检查', '立即檢查', '今すぐ確認'];
-    const available = ['New version 1.0.4', '发现新版本 1.0.4', '發現新版本 1.0.4', '新バージョン 1.0.4'];
-    const latest = ['You’re up to date.', '已是最新版本。', '已是最新版本。', '最新版です。'];
-    const failure = ['Update check failed.', '检查失败。', '檢查失敗。', 'アップデートを確認できませんでした。'];
+    const switchLabel = ['Check for updates', '检查新版本', '檢查新版本', 'アップデート確認', '업데이트 확인'];
+    const manualLabel = ['Check now', '立即检查', '立即檢查', '今すぐ確認', '지금 확인'];
+    const available = ['New version 1.0.4', '发现新版本 1.0.4', '發現新版本 1.0.4', '新バージョン 1.0.4', '새 버전 1.0.4'];
+    const latest = ['You’re up to date.', '已是最新版本。', '已是最新版本。', '最新版です。', '최신 버전입니다.'];
+    const failure = ['Update check failed.', '检查失败。', '檢查失敗。', 'アップデートを確認できませんでした。', '업데이트를 확인하지 못했습니다.'];
     for (const [index, lang] of Object.keys(languages).entries()) {
       get('pref-language').value = lang;
       get('pref-language').dispatch('change');
@@ -5565,6 +5589,7 @@ test('ignoreReducedMotion defaults to false, validates booleans, and has ja/zh t
   assert.equal(readUnifiedConfig(configPath).ignoreReducedMotion, true);
   assert.equal(translate('ja', 'Ignore Reduced Motion'), 'OS のアニメーション設定を無視');
   assert.equal(translate('zh', 'Ignore Reduced Motion'), '忽略系统减少动画设置');
+  assert.equal(translate('ko', 'Ignore Reduced Motion'), '시스템 동작 줄이기 설정 무시');
 });
 
 test('edgeInset defaults to 0, validates 0..96 integers, shifts edges, and has ja/zh translations', ctx => {
@@ -5583,6 +5608,7 @@ test('edgeInset defaults to 0, validates 0..96 integers, shifts edges, and has j
   assert.equal(inset.x - base.x, -64);
   assert.equal(translate('ja', 'Edge Inset'), '画面端の余白詰め');
   assert.equal(translate('zh', 'Edge Inset'), '贴边缩进');
+  assert.equal(translate('ko', 'Edge Inset'), '화면 가장자리 여백');
 });
 
 test('desktop setup runs Electron 45 install.js when npm install omits the binary', { skip: process.platform === 'win32' }, t => {
@@ -6025,14 +6051,14 @@ test('3-state ring display supports always/click/hidden, two-way syncs booleans,
   }
 });
 
-test('desktop controls and their new hints have four-language copy', () => {
+test('desktop controls and their new hints have five-language copy', () => {
   for (const key of [
     'Ignore Reduced Motion', 'Edge Inset', 'Show Dock Icon', 'Show Taskbar Icon', 'Show Dock / Taskbar Icon',
     'Always Show', 'Click to Show', 'Hide', 'Reset Desktop Positions',
     'Click to pet & toggle rings · Drag to move · Right-click for actions'
   ]) {
     assert.equal(translate('en', key), key);
-    for (const language of ['zh', 'zh-TW', 'ja']) assert.notEqual(translate(language, key), key, language);
+    for (const language of ['zh', 'zh-TW', 'ja', 'ko']) assert.notEqual(translate(language, key), key, language);
   }
 });
 
@@ -6396,7 +6422,8 @@ test('all three desktop window titles have exact copy in each supported language
     en: ['Desktop Pet', 'Quota Ring', 'Context Ring'],
     zh: ['桌宠', '额度圆盘', '上下文圆盘'],
     'zh-TW': ['桌寵', '額度圓盤', '上下文圓盤'],
-    ja: ['デスクトップペット', '利用枠メーター', 'コンテキストメーター']
+    ja: ['デスクトップペット', '利用枠メーター', 'コンテキストメーター'],
+    ko: ['데스크톱 펫', '할당량 링', '컨텍스트 링']
   };
   for (const language of Object.keys(languages)) {
     assert.deepEqual(titles.en.map(title => translate(language, title)), titles[language]);
@@ -7350,7 +7377,7 @@ test('low quota announcements preserve raw pool data and localize the period in 
   const { alert } = trackQuotaStep({ ...pool, fraction: 0.24, bucket: 20 }, pool);
   assert.deepEqual(alert, { pool, percent: '17%' });
   assert.deepEqual(Object.keys(languages).map(language => formatQuotaAlert(language, alert)), [
-    'Gemini · 5h · 17%', 'Gemini · 5 小时 · 17%', 'Gemini · 5 小時 · 17%', 'Gemini · 5 時間 · 17%'
+    'Gemini · 5h · 17%', 'Gemini · 5 小时 · 17%', 'Gemini · 5 小時 · 17%', 'Gemini · 5 時間 · 17%', 'Gemini · 5시간 · 17%'
   ]);
 });
 
