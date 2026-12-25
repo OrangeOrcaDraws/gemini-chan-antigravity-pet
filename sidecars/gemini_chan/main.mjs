@@ -14,6 +14,7 @@ import { bubbleDurationMs, minDisplayMs } from '../../desktop/quote-throttle.mjs
 import { createLogger } from '../../desktop/logger.mjs';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { findAppDataDirs, findHostAppDataDir, modelSlug } from '../../scripts/context-engine.mjs';
+import { createNeoBananaTracker } from '../../scripts/neo-banana.mjs';
 import { createCycleApiValueReader, matchesPoolFamily } from '../../scripts/api-value.mjs';
 import {
   claimAutoStartAttempt, claimRoutineGreeting, clearAutoStartDismissed, countRunningHookSessions, customQuotesPath, detectHostElementPalette, hookStatePath, quotaRefreshPath, quotaSnapshotPath,
@@ -145,6 +146,7 @@ let preferences = {
   petCount: Number.isSafeInteger(saved?.petCount) && saved.petCount >= 0 ? saved.petCount : 0
 };
 const contextSource = createContextSource({ pollMs: 750 });
+const neoBanana = createNeoBananaTracker();
 const cycleApiValue = createCycleApiValueReader({
   findBrains: () => {
     const scoped = findHostAppDataDir();
@@ -474,6 +476,9 @@ function snapshot(data, now = Date.now(), announceEvents = true, context) {
     desktopPet: desktopStatus(),
     desktopSide: presentation.side,
     quotaSelection: presentation.quotaSelection,
+    neoBanana: presentation.showSidecarQuotaCard !== false && presentation.showNeoBananaStatus !== false
+      ? neoBanana.readCurrent(now, conversation, context?.etag)
+      : null,
     quota: {
       available: currentQuota.available,
       groups: quotaGroups.map(({ name, entries }) => ({
@@ -544,7 +549,7 @@ function browserAppBundle() {
     .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, '');
   return () => {
     try {
-      const parts = ['i18n.mjs', 'quotes.mjs', 'sfx.mjs', 'quota.mjs', 'quota-format.mjs',
+      const parts = ['i18n.mjs', 'quotes.mjs', 'sfx.mjs', 'quota.mjs', 'quota-format.mjs', 'neo-banana-format.mjs',
         '../../scripts/context-display.mjs',
         '../../desktop/quote-throttle.mjs', '../../scripts/role-duet.mjs', '../../scripts/lru-cache.mjs', '../../scripts/loop-boundary.mjs', 'app.js']
         .map(file => strip(readFileSync(new URL('./' + file, import.meta.url), 'utf8')));

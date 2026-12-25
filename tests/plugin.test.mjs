@@ -30,6 +30,7 @@ import { createQuotePicker, mergeLocalizedQuotes, mergeQuotes } from '../sidecar
 import { boundQuotaTier, emptyQuota, exhaustedQuotaFamilies, freshQuota, lowQuotaThreshold, parseQuota, quotaPool, quotaSignals, quotaSnapshotMaxAgeMs } from '../sidecars/gemini_chan/quota.mjs';
 import { fetchAgyQuota, resolveAgyExecutable } from '../sidecars/gemini_chan/quota-client.mjs';
 import { formatCountdown, formatPercent, normalizeWeeklyQuotaDays, normalizeWeeklyQuotaSegments, quotaMeterCopy, renderQuotaMeter, weeklyQuotaMeter } from '../sidecars/gemini_chan/quota-format.mjs';
+import { neoBananaPresentation } from '../sidecars/gemini_chan/neo-banana-format.mjs';
 import { characterPack, createAntigravityAdapter } from '../desktop/adapters/antigravity.mjs';
 import { resolveHookAppDataDir } from '../scripts/context-engine.mjs';
 import { createDesktopQuotaPoller, hasActiveSidecarQuota, preferredActiveUsageHome } from '../desktop/quota-fallback.mjs';
@@ -277,6 +278,12 @@ test('sidecar and desktop share layout and quota settings and reject unknown cho
     assert.equal(select({ action: 'idle' }).state, 'idle');
     assert.equal(state().settings.autoMode, false);
     assert.equal(select({ action: 'auto' }).settings.autoMode, true);
+    const setPresentation = routes.get('POST /api/presentation');
+    assert.equal(state().neoBanana?.state, 'ready');
+    assert.equal(setPresentation({ key: 'showNeoBananaStatus', value: false }).neoBanana, null);
+    assert.equal(setPresentation({ key: 'showNeoBananaStatus', value: true }).neoBanana?.state, 'ready');
+    assert.equal(setPresentation({ key: 'showSidecarQuotaCard', value: false }).neoBanana, null);
+    assert.equal(setPresentation({ key: 'showSidecarQuotaCard', value: true }).neoBanana?.state, 'ready');
   `);
 });
 
@@ -524,7 +531,7 @@ test('sidecar status selects actions in both modes and restores Auto with its ow
     createLruCache, createLoopBoundary, bindRoleDuet: () => ({ update() {}, stop() {} }),
     actionLabel, contextTooltip, normalizeLanguage, t: translate, createSoundPlayer,
     createQuotePicker: () => () => 'Picked ' + ++quotePicks,
-    contextReadouts, contextTokenCount, renderContextBreakdown, bubbleRemaining, normalizeWeeklyQuotaDays,
+    contextReadouts, contextTokenCount, renderContextBreakdown, bubbleRemaining, normalizeWeeklyQuotaDays, neoBananaPresentation,
     createQuoteThrottle: display => createQuoteThrottle(display, {
       now: () => uiTime,
       schedule(callback) { flushQuote = callback; return callback; },
@@ -3326,7 +3333,7 @@ test('unified configuration migrates legacy files once and preserves all eight v
     language: 'zh', apiProvider: 'auto', apiPeriod: 'weekly', sidebarPalette: 'auto', sfxEnabled: true, showBubble: false, quietBubbles: false, alwaysOnTop: false,
     side: 'right', scale: 1.2, skin: 'auto', claudeSkin: 'auto', characterMode: 'auto', defaultCharacter: 'gemini',
     quotaSelection: 'claude:weekly', contextRingMode: 'percent',
-    showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false, showAllModelQuotas: false,
+    showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: false, showAllModelQuotas: false, showNeoBananaStatus: true,
     checkUpdates: true, autoMode: true, autoStartDesktop: false, pinned: null, revision: 1,
     weeklyQuotaSegmentMode: 'schedule', weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0], weeklyQuotaSegments: 7
   });
@@ -4993,7 +5000,16 @@ test('sidebar renders desktop control and update preferences and wires their act
   placeholder.className = 'placeholder';
   sprite.append(placeholder);
   const dom = new Map([['quota-row', makeQuotaTemplate()], ['sprite', sprite]]);
+  const findById = (root, id) => {
+    if (root?.id === id) return root;
+    for (const child of root?.children ?? []) {
+      const found = findById(child, id);
+      if (found) return found;
+    }
+    return null;
+  };
   const get = id => {
+    if (id.startsWith('neo-banana-')) return findById(dom.get('pools'), id);
     if (!dom.has(id)) dom.set(id, node());
     return dom.get(id);
   };
@@ -5043,10 +5059,11 @@ test('sidebar renders desktop control and update preferences and wires their act
     apiCycleId: 'gemini:weekly',
     apiValueCycle: { name: 'Gemini · Weekly', savingsUsd: 132.42, readTokens: 54000000 },
     quotaSelection: 'gemini:5h',
+    neoBanana: { state: 'ready', recentCalls5h: 2, etag: 'nb-ready-2' },
     settings: { autoMode: true, showBubble: true, quietBubbles: true, sfxEnabled: false, showQuota: true },
     display: {
       showPet: true, showQuotaRing: true, showContextRing: true, alwaysOnTop: true,
-      showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: true, checkUpdates: true,
+      showSidecarDesktopControls: true, showSidecarContextCard: true, showSidecarQuotaCard: true, showNeoBananaStatus: true, checkUpdates: true,
       showBubble: true, quietBubbles: true, sfxEnabled: false,
       weeklyQuotaSegmentMode: 'schedule', weeklyQuotaDays: [1, 2, 3, 4, 5, 6, 0], weeklyQuotaSegments: 7,
       side: 'left', scale: 1, skin: 'auto', contextRingMode: 'percent', quotaSelection: 'gemini:5h', language: 'en'
@@ -5104,7 +5121,7 @@ test('sidebar renders desktop control and update preferences and wires their act
     quotaName: (_language, name) => name,
     actionLabel, contextTooltip, normalizeLanguage, t: translate, createQuotePicker, createSoundPlayer, createQuoteThrottle,
     contextReadouts, contextTokenCount, renderContextBreakdown,
-    normalizeWeeklyQuotaDays, normalizeWeeklyQuotaSegments, quotaMeterCopy, renderQuotaMeter,
+    normalizeWeeklyQuotaDays, normalizeWeeklyQuotaSegments, quotaMeterCopy, renderQuotaMeter, neoBananaPresentation,
     document, window: { fetch, sidecar: {}, addEventListener() {} }, performance,
     navigator: { clipboard: { async writeText(value) {
       if (!clipboardWorks) throw new Error('Clipboard unavailable');
@@ -5223,6 +5240,60 @@ test('sidebar renders desktop control and update preferences and wires their act
   rows[1].click();
   await flush();
   assert.deepEqual(selections, ['gemini:weekly', 'gemini:5h']);
+
+  await t.test('neo banana row attaches only to Gemini, toggles visibility, and rebuilds across desktop-controls toggle', async () => {
+    const geminiGroup = get('pools').children[0];
+    const claudeGroup = get('pools').children[1];
+    const initialRow = geminiGroup.children.at(-1);
+    assert.equal(initialRow.id, 'neo-banana-row');
+    assert.equal(claudeGroup.children.some(child => child.id === 'neo-banana-row'), false);
+    assert.equal(initialRow.hidden, false);
+    assert.equal(get('neo-banana-label').textContent, 'Ready');
+    assert.equal(get('neo-banana-calls-text').textContent, '×2 (5h)');
+
+    const nbToggle = get('pref-showNeoBananaStatus');
+    assert.equal(nbToggle.checked, true);
+    nbToggle.checked = false;
+    nbToggle.dispatch('change');
+    await flush();
+    assert.deepEqual(presentations.at(-1), { key: 'showNeoBananaStatus', value: false });
+    assert.equal(initialRow.hidden, true);
+
+    nbToggle.checked = true;
+    nbToggle.dispatch('change');
+    await flush();
+    assert.deepEqual(presentations.at(-1), { key: 'showNeoBananaStatus', value: true });
+    assert.equal(initialRow.hidden, false);
+
+    // Rebuild #pools via #pref-showSidecarDesktopControls toggle and ensure the new row re-renders state.
+    snapshot.neoBanana = {
+      state: 'server_busy',
+      httpStatus: 503,
+      model: 'gemini-nano-banana-3',
+      lastEventAt: new Date(Date.now() - 60_000).toISOString(),
+      recentCalls5h: 3,
+      etag: 'nb-busy-3'
+    };
+    toggle.checked = false;
+    toggle.dispatch('change');
+    await flush();
+    const rebuiltRow = get('pools').children[0].children.at(-1);
+    assert.equal(rebuiltRow.id, 'neo-banana-row');
+    assert.notEqual(rebuiltRow, initialRow);
+    assert.equal(rebuiltRow.hidden, false);
+    assert.equal(get('neo-banana-label').textContent, 'Server busy · 503');
+    assert.equal(get('neo-banana-calls-text').textContent, '×3 (5h)');
+
+    snapshot.neoBanana = { state: 'ready', recentCalls5h: 2, etag: 'nb-ready-2' };
+    toggle.checked = true;
+    toggle.dispatch('change');
+    await flush();
+    const restoredRow = get('pools').children[0].children.at(-1);
+    assert.equal(restoredRow.id, 'neo-banana-row');
+    assert.notEqual(restoredRow, rebuiltRow);
+    assert.equal(restoredRow.hidden, false);
+    assert.equal(get('neo-banana-label').textContent, 'Ready');
+  });
 
   await t.test('a stalled quota response releases the mutation queue and refresh button', async () => {
     strandedQuota = new Promise(() => {});

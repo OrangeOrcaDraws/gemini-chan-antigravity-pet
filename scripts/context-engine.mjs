@@ -72,7 +72,7 @@ function estimateStep(step) {
   return 6 + estimateText(step.content) + (Array.isArray(step.media) ? step.media.length * 258 : 0);
 }
 
-function parseSteps(text) {
+export function parseSteps(text) {
   const steps = [];
   for (const line of text.split('\n')) {
     try {
