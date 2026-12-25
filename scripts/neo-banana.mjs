@@ -19,7 +19,8 @@ const BASELINE_QUOTA_429_RE =
   /^(?:\s*The following is a <SYSTEM_MESSAGE> not actually sent by the user\.[^\n]*\s*)?(?:<SYSTEM_MESSAGE>\s*)?\[Message\]\s+timestamp=([0-9T:+\-.Z]+)\s+sender=system\b[^\n]*\bcontent=The subagent [^\n]*\(image-generator\)[^\n]*encountered an error[^\n]*RESOURCE_EXHAUSTED\s*\(code\s*429\):(?:[^\n]*Resets?\s+in\s+((?:\d+h)?(?:\d+m)?(?:\d+(?:\.\d+)?s)?))?/i;
 
 const SERVER_BUSY_503_RE =
-  /image failed to generate:[\s\S]*?(?:Unavailable,\s*HTTP\s*503|UNAVAILABLE\s*\(code\s*503\))[\s\S]*?(?:No capacity available for model\s+([\w.-]+))?/i;
+  /image failed to generate:[\s\S]*?(?:Unavailable,\s*HTTP\s*503|UNAVAILABLE\s*\(code\s*503\))/i;
+const SERVER_BUSY_MODEL_RE = /No capacity available for model\s+([\w.-]+)/i;
 
 const SERVER_ERROR_5XX_RE =
   /image failed to generate:[\s\S]*?(?:HTTP\s*(500|504)|code\s*(500|504)|\b(INTERNAL|DEADLINE_EXCEEDED)\b)/i;
@@ -149,7 +150,7 @@ function classifyToolError(step, text, at, pendingTool) {
 
   const busyMatch = SERVER_BUSY_503_RE.exec(errorText);
   if (busyMatch) {
-    const model = busyMatch[1] || 'gemini-nano-banana-3';
+    const model = SERVER_BUSY_MODEL_RE.exec(errorText)?.[1] || 'gemini-nano-banana-3';
     return {
       kind: 'server_busy',
       at,
@@ -228,11 +229,19 @@ function extractFileEvents(steps, fallbackMs) {
 
     if (!isToolResultStep && !errorStep) continue;
 
-    const queuedTool = isToolResultStep ? calls.shift() : undefined;
-    const pendingTool = explicitTool ?? queuedTool;
-    const alreadyCounted = Boolean(
-      queuedTool === 'generate_image' && (!explicitTool || explicitTool === 'generate_image')
-    );
+    let pendingTool = explicitTool;
+    let alreadyCounted = false;
+    if (explicitTool) {
+      const idx = calls.indexOf(explicitTool);
+      if (idx !== -1) {
+        calls.splice(idx, 1);
+        alreadyCounted = explicitTool === 'generate_image';
+      }
+    } else if (isToolResultStep) {
+      const queuedTool = calls.shift();
+      pendingTool = queuedTool;
+      alreadyCounted = queuedTool === 'generate_image';
+    }
 
     if (errorStep) {
       if (pendingTool !== undefined && pendingTool !== 'generate_image') continue;
@@ -371,6 +380,31 @@ export function createNeoBananaTracker(options = {}) {
     return findAppDataDirs({ home }).map(appDataDir => join(appDataDir, 'brain'));
   }
 
+function mergeTranscriptSteps(fullSteps, compactSteps, compactIsOlder) {
+  const merged = mergeSteps(fullSteps, compactSteps, compactIsOlder);
+  if (compactIsOlder || !fullSteps.length || !compactSteps.length) return merged;
+  const lastFull = fullSteps.at(-1);
+  if (Number.isSafeInteger(lastFull.step_index) || !lastFull.created_at) return merged;
+
+  const keyOf = step => Number.isSafeInteger(step.step_index)
+    ? `index:${step.step_index}`
+    : `row:${step.type}:${step.created_at ?? ''}:${JSON.stringify(step)}`;
+  const fullPositions = new Set(fullSteps.map(keyOf));
+  let anchor = compactSteps.length - 1;
+  while (anchor >= 0 && !fullPositions.has(keyOf(compactSteps[anchor]))) anchor -= 1;
+
+  const seen = new Set(merged.map(keyOf));
+  const extra = [];
+  for (const step of compactSteps.slice(anchor + 1)) {
+    if (Number.isSafeInteger(step.step_index) || step.created_at !== lastFull.created_at) continue;
+    const key = keyOf(step);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    extra.push(step);
+  }
+  return extra.length ? [...merged, ...extra] : merged;
+}
+
   function loadConversation(brainDir, convId, cutoff) {
     const [full, compact] = transcriptFiles(brainDir, convId);
     const latestMtime = Math.max(full?.info.mtimeMs ?? -Infinity, compact?.info.mtimeMs ?? -Infinity);
@@ -383,7 +417,7 @@ export function createNeoBananaTracker(options = {}) {
       try {
         const fullSteps = full ? parseSteps(readFileSync(full.path, 'utf8')) : [];
         const compactSteps = compact ? parseSteps(readFileSync(compact.path, 'utf8')) : [];
-        const steps = mergeSteps(fullSteps, compactSteps, (compact?.info.mtimeMs ?? 0) < (full?.info.mtimeMs ?? 0));
+        const steps = mergeTranscriptSteps(fullSteps, compactSteps, (compact?.info.mtimeMs ?? 0) < (full?.info.mtimeMs ?? 0));
         const extracted = extractFileEvents(steps, latestMtime);
         cached = rememberFile(cacheKey, { key, ...extracted });
       } catch {

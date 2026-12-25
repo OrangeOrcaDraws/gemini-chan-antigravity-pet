@@ -1100,6 +1100,7 @@ async function poll() {
     if (!pending) {
       connectionFailed = true;
       showNotice('Reconnecting to Gemini-chan…');
+      if (data) renderNeoBanana(data.neoBanana, data.display?.showNeoBananaStatus !== false);
     }
   } finally {
     polling = false;

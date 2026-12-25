@@ -5040,6 +5040,7 @@ test('sidebar renders desktop control and update preferences and wires their act
   let manualResult = { status: 'available', version: '1.0.4' };
   let clipboardWorks = true;
   let strandedQuota;
+  let failState = false;
   const timeoutCallbacks = new Map();
   const update = {
     version: '1.0.4', releaseUrl: releaseFixture('v1.0.4').html_url,
@@ -5086,6 +5087,7 @@ test('sidebar renders desktop control and update preferences and wires their act
   };
 
   const fetch = async (path, options) => {
+    if (failState && path.startsWith('/api/state')) throw new Error('Disconnected');
     if (path.startsWith('/assets/')) return new Response(null, { status: 404 });
     if (path === '/api/actions') return Response.json({ actions: [{ id: 'idle', label: 'Idle', group: 'work', frames: [] }], quoteBooks: {} });
     if (path === '/api/quota/selection') {
@@ -5293,6 +5295,32 @@ test('sidebar renders desktop control and update preferences and wires their act
     assert.notEqual(restoredRow, rebuiltRow);
     assert.equal(restoredRow.hidden, false);
     assert.equal(get('neo-banana-label').textContent, 'Ready');
+
+    // Quota expiry still advances locally when /api/state polling disconnects.
+    try {
+      snapshot.neoBanana = {
+        state: 'quota_reached',
+        quotaScope: 'image_bucket',
+        httpStatus: 429,
+        resetAt: new Date(Date.now() + 300).toISOString(),
+        recentCalls5h: 1,
+        etag: 'nb-quota-disconnect'
+      };
+      toggle.checked = false;
+      toggle.dispatch('change');
+      await flush();
+      assert.equal(get('neo-banana-label').textContent, 'Quota reached');
+
+      failState = true;
+      await new Promise(resolve => setTimeout(resolve, 1050));
+      const pollCb = timeoutCallbacks.get(1000);
+      assert.equal(typeof pollCb, 'function');
+      pollCb();
+      await flush();
+      assert.equal(get('neo-banana-label').textContent, 'Ready');
+    } finally {
+      failState = false;
+    }
   });
 
   await t.test('a stalled quota response releases the mutation queue and refresh button', async () => {

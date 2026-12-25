@@ -804,3 +804,84 @@ test('resolveEffectiveNeoBananaStatus enforces client-side TTL for server_busy, 
   assert.equal(resolveEffectiveNeoBananaStatus({ state: 'quota_reached', lastEventAt: iso, httpStatus: 429 }, base + 9 * 60_000).state, 'quota_reached');
   assert.equal(resolveEffectiveNeoBananaStatus({ state: 'quota_reached', lastEventAt: iso, httpStatus: 429 }, base + 10 * 60_000).state, 'ready');
 });
+
+test('extracts non-default model name from HTTP 503 capacity error', t => {
+  const brainDir = makeBrainDir(t);
+  const t0 = Date.parse('2026-12-25T21:00:00.000Z');
+  writeTranscript(brainDir, 'conv-503-model', [
+    {
+      type: 'PLANNER_RESPONSE',
+      created_at: new Date(t0 - 1_000).toISOString(),
+      tool_calls: [{ name: 'generate_image' }]
+    },
+    {
+      type: 'GENERIC',
+      status: 'ERROR',
+      created_at: new Date(t0).toISOString(),
+      content: 'Encountered error in step execution: image failed to generate: transport error (Unavailable, HTTP 503): No capacity available for model gemini-nano-banana-4 on the server: UNAVAILABLE (code 503)'
+    }
+  ], t0);
+
+  const tracker = createNeoBananaTracker({ directory: brainDir, scanThrottleMs: 0 });
+  const busy = tracker.readCurrent(t0 + 5_000);
+  assert.equal(busy.state, 'server_busy');
+  assert.equal(busy.model, 'gemini-nano-banana-4');
+  assert.equal(busy.httpStatus, 503);
+});
+
+test('out-of-order explicitly named tool results match queued calls without double-counting', t => {
+  const brainDir = makeBrainDir(t);
+  const t0 = Date.parse('2026-12-25T21:05:00.000Z');
+  writeTranscript(brainDir, 'conv-ooo-tools', [
+    {
+      type: 'PLANNER_RESPONSE',
+      created_at: new Date(t0).toISOString(),
+      tool_calls: [{ name: 'generate_image' }, { name: 'read_file' }]
+    },
+    {
+      type: 'GENERIC',
+      tool_name: 'read_file',
+      status: 'DONE',
+      created_at: new Date(t0 + 1_000).toISOString(),
+      content: 'Read file content.'
+    },
+    {
+      type: 'GENERIC',
+      tool_name: 'generate_image',
+      status: 'DONE',
+      created_at: new Date(t0 + 2_000).toISOString(),
+      content: 'Saved generated image.'
+    }
+  ], t0 + 2_000);
+
+  const tracker = createNeoBananaTracker({ directory: brainDir, scanThrottleMs: 0 });
+  const status = tracker.readCurrent(t0 + 5_000);
+  assert.equal(status.state, 'ready');
+  assert.equal(status.recentCalls5h, 1);
+});
+
+test('preserves distinct same-second compact-tail 503 row when step_index is absent', t => {
+  const brainDir = makeBrainDir(t);
+  const t0 = Date.parse('2026-12-25T21:10:00.000Z');
+  const iso = new Date(t0).toISOString();
+  const plannerRow = {
+    type: 'PLANNER_RESPONSE',
+    created_at: iso,
+    tool_calls: [{ name: 'generate_image' }]
+  };
+  const errorRow = {
+    type: 'GENERIC',
+    status: 'ERROR',
+    created_at: iso,
+    content: 'Encountered error in step execution: image failed to generate: transport error (Unavailable, HTTP 503): No capacity available for model gemini-nano-banana-4 on the server: UNAVAILABLE (code 503)'
+  };
+
+  writeTranscript(brainDir, 'conv-same-sec-compact', [plannerRow], t0, 'transcript_full.jsonl');
+  writeTranscript(brainDir, 'conv-same-sec-compact', [plannerRow, errorRow], t0 + 1_000, 'transcript.jsonl');
+
+  const tracker = createNeoBananaTracker({ directory: brainDir, scanThrottleMs: 0 });
+  const status = tracker.readCurrent(t0 + 5_000);
+  assert.equal(status.state, 'server_busy');
+  assert.equal(status.model, 'gemini-nano-banana-4');
+  assert.equal(status.recentCalls5h, 1);
+});
