@@ -739,8 +739,10 @@ function renderSettings(config) {
   const edgeValue = $('pref-edgeInset-value');
   if (edgeValue && !editingEdgeInset) edgeValue.textContent = (config.edgeInset ?? 0) + 'px';
   const prefPalette = config.sidebarPalette ?? 'auto';
-  document.documentElement.dataset.palette = prefPalette === 'auto' ? (data?.hostPalette ?? 'google') : prefPalette;
-  document.documentElement.dataset.desktopControls = String(config.showSidecarDesktopControls !== false);
+  const root = document.documentElement;
+  const theme = root.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  root.dataset.palette = prefPalette === 'auto' ? (data?.hostPalette?.[theme] ?? 'google') : prefPalette;
+  root.dataset.desktopControls = String(config.showSidecarDesktopControls !== false);
   const active = data?.desktopPet?.active === true;
   const visible = active && displaySwitches.some(key => config[key]);
   const desktop = $('desktop-pet');

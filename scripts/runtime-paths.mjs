@@ -512,6 +512,13 @@ export function readPresentation(path) {
 const antigravityConfigPath = join(homedir(), '.gemini', 'config', 'config.json');
 let cachedHostTheme = { path: '', mtimeMs: -1, palette: null };
 
+function elementPalette(theme, seeds) {
+  const preset = String(theme?.preset ?? seeds?.preset ?? '').toLowerCase();
+  return ['carbon', 'neon', 'helium'].find(palette => preset.includes(palette)) ?? null;
+}
+
+// Returns the palette to use while the sidebar renders light and dark. They differ only when
+// the host follows the system, because only the page knows which of the two is showing.
 export function detectHostElementPalette(configPath = antigravityConfigPath) {
   try {
     const mtimeMs = statSync(configPath).mtimeMs;
@@ -520,15 +527,11 @@ export function detectHostElementPalette(configPath = antigravityConfigPath) {
     }
     const raw = JSON.parse(readFileSync(configPath, 'utf8'));
     const us = raw?.userSettings ?? {};
-    const isLight = us.themeMode === 'THEME_MODE_LIGHT';
-    const preset = String(
-      (isLight ? (us.pluginThemeLight?.preset ?? us.customThemeSeedsLight?.preset)
-        : (us.pluginThemeDark?.preset ?? us.customThemeSeedsDark?.preset)) ?? ''
-    ).toLowerCase();
-    let palette = null;
-    if (preset.includes('carbon')) palette = 'carbon';
-    else if (preset.includes('neon')) palette = 'neon';
-    else if (preset.includes('helium')) palette = 'helium';
+    const light = elementPalette(us.pluginThemeLight, us.customThemeSeedsLight);
+    const dark = elementPalette(us.pluginThemeDark, us.customThemeSeedsDark);
+    let palette = { light: dark, dark };
+    if (us.themeMode === 'THEME_MODE_LIGHT') palette = { light, dark: light };
+    else if (us.themeMode === 'THEME_MODE_INHERIT') palette = { light, dark };
     cachedHostTheme = { path: configPath, mtimeMs, palette };
     return palette;
   } catch {

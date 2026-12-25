@@ -22,7 +22,7 @@ import { resolveVideo } from '../sidecars/gemini_chan/video-assets.mjs';
 import { clearDesktopRecord, createDesktopController, currentDesktopHost, electronArgs, electronExecutable, launchDesktopDetached, liveDesktopInstance, watchDesktopParent } from '../scripts/desktop-pet.mjs';
 import { discoverT3CodeConfigDirs, installPlugin, parseInstallArgs, registerPluginInConfig } from '../scripts/install.mjs';
 import { parseDesktopCliArgs, runDesktopCli } from '../scripts/start-desktop.mjs';
-import { desktopMask, desktopPositionKeys, desktopScales, displayKeys, readActiveConversation, readHookState, readJson, readParallelDuet, readPresentation, readUnifiedConfig,
+import { desktopMask, desktopPositionKeys, desktopScales, detectHostElementPalette, displayKeys, readActiveConversation, readHookState, readJson, readParallelDuet, readPresentation, readUnifiedConfig,
   reportVisibleConversation, resetDesktopPositions, resolveRuntimeDirectory, setPresentation, setUnifiedConfig, toggleDesktopMask, watchUnifiedConfig, weeklyQuotaDefaults, withFileLock, writeJson } from '../scripts/runtime-paths.mjs';
 import { actionLabel, contextTooltip, languages, normalizeLanguage, t as translate } from '../sidecars/gemini_chan/i18n.mjs';
 import { completionCue, createSoundPlayer, soundForAction } from '../sidecars/gemini_chan/sfx.mjs';
@@ -3308,6 +3308,24 @@ test('sidebar palette defaults to Google and persists independently of display s
   }
 });
 
+test('host palette follows the theme mode, and offers both palettes when the host follows the system', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'gemini-host-palette-'));
+  t.after(() => rmSync(directory, { recursive: true }));
+  const detect = (name, userSettings) => {
+    const path = join(directory, name + '.json');
+    writeJson(path, { userSettings });
+    return detectHostElementPalette(path);
+  };
+  const themes = { pluginThemeLight: { preset: 'Alabaster Warm' }, pluginThemeDark: { preset: 'Gemini · Neon' } };
+  assert.deepEqual(detect('light', { themeMode: 'THEME_MODE_LIGHT', ...themes }), { light: null, dark: null });
+  assert.deepEqual(detect('dark', { themeMode: 'THEME_MODE_DARK', ...themes }), { light: 'neon', dark: 'neon' });
+  assert.deepEqual(detect('inherit', { themeMode: 'THEME_MODE_INHERIT', ...themes }), { light: null, dark: 'neon' });
+  assert.deepEqual(detect('seeds', {
+    themeMode: 'THEME_MODE_INHERIT', customThemeSeedsLight: { preset: 'Helium' }, customThemeSeedsDark: { preset: 'Carbon' }
+  }), { light: 'helium', dark: 'carbon' });
+  assert.equal(detectHostElementPalette(join(directory, 'missing.json')), null);
+});
+
 test('unified configuration migrates legacy files once and preserves all eight visibility masks', t => {
   const directory = mkdtempSync(join(tmpdir(), 'gemini-p1-config-'));
   t.after(() => rmSync(directory, { recursive: true }));
@@ -5119,6 +5137,23 @@ test('sidebar renders desktop control and update preferences and wires their act
   });
   const flush = () => new Promise(resolve => setImmediate(resolve));
   await flush();
+
+  await t.test('the auto palette follows the theme that is showing', async () => {
+    const root = document.documentElement.dataset;
+    const paletteFor = async theme => {
+      if (theme) root.theme = theme;
+      else delete root.theme;
+      await get('refresh').click();
+      await flush();
+      return root.palette;
+    };
+    snapshot.hostPalette = { light: null, dark: 'neon' };
+    assert.equal(await paletteFor('light'), 'google');
+    assert.equal(await paletteFor('dark'), 'neon');
+    assert.equal(await paletteFor(), 'neon', 'without a host theme, the system preference decides');
+    delete snapshot.hostPalette;
+    assert.equal(await paletteFor(), 'google');
+  });
 
   await t.test('cache summaries stay scoped and browsing quotas never rebinds the ring', async () => {
     for (const [button, key, value] of [
