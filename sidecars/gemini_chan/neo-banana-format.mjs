@@ -95,8 +95,8 @@ export function neoBananaPresentation(status, nowMs = Date.now(), language = 'en
   let metaKind = '';
   let metaTitle = '';
   let tooltip = effective.recentCalls5h > 0
-    ? t(language, 'Neo Banana ready · {count} in 5h', { count: effective.recentCalls5h })
-    : t(language, 'Neo Banana ready');
+    ? t(language, 'Neon Banana ready · {count} in 5h', { count: effective.recentCalls5h })
+    : t(language, 'Neon Banana ready');
 
   if (effective.state === 'quota_reached') {
     tone = 'error';

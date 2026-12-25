@@ -312,8 +312,8 @@ function buildStatus(events, callTimestamps, now, busyTtlMs, errorTtlMs) {
 
   if (state === 'ready') {
     detail = recentCalls5h > 0
-      ? `Neo Banana ready · ${recentCalls5h} in 5h`
-      : 'Neo Banana ready';
+      ? `Neon Banana ready · ${recentCalls5h} in 5h`
+      : 'Neon Banana ready';
   }
 
   const etag = createHash('sha256')

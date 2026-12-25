@@ -67,7 +67,7 @@ test('detects image-bucket 429 quota reached and expires back to ready after res
   const expired = tracker.readCurrent(now);
   assert.equal(expired.state, 'ready');
   assert.equal(expired.resetAt, undefined);
-  assert.equal(expired.detail, 'Neo Banana ready · 1 in 5h');
+  assert.equal(expired.detail, 'Neon Banana ready · 1 in 5h');
 });
 
 test('detects fractional-second 429 and countdown-less 429 fallback expiring after errorTtlMs', t => {
@@ -558,7 +558,7 @@ test('ignores prose/command/plan false positives and clears earlier errors on ne
   assert.equal(recovered.recentCalls5h, 2);
 });
 
-test('neoBananaPresentation formats all states, auto-expires quota, localizes copy across all 5 locales, and uses Neo Banana label', () => {
+test('neoBananaPresentation formats all states, auto-expires quota, localizes copy across all 5 locales, and uses Neon Banana label', () => {
   const now = Date.parse('2026-12-22T06:00:00.000Z');
   const resetAt = new Date(now + 4 * 3_600_000 + 44 * 60_000).toISOString();
 
@@ -568,7 +568,7 @@ test('neoBananaPresentation formats all states, auto-expires quota, localizes co
   assert.equal(ready.badgeLabel, 'Ready');
   assert.equal(ready.pulse, false);
   assert.equal(ready.callsText, '');
-  assert.equal(ready.tooltip, 'Neo Banana ready');
+  assert.equal(ready.tooltip, 'Neon Banana ready');
   assert.doesNotMatch(ready.tooltip, /nano banana/i);
 
   const quota = neoBananaPresentation({
@@ -640,7 +640,7 @@ test('neoBananaPresentation formats all states, auto-expires quota, localizes co
 
   const locales = [
     ['zh', {
-      ready: '就绪', tooltip: 'Neo Banana 已就绪', calls: '5h 内 3 次', readyWithCalls: 'Neo Banana 已就绪 · 5h 内 3 次',
+      ready: '就绪', tooltip: 'Neon Banana 已就绪', calls: '5h 内 3 次', readyWithCalls: 'Neon Banana 已就绪 · 5h 内 3 次',
       quota: '额度已满', imgTip: '生图额度已耗尽（HTTP 429）', baseTip: '基础额度已达上限（HTTP 429）',
       busy: '服务器繁忙 · 503', busyTip: 'Google 服务器 gemini-nano-banana-3 容量不足',
       timeout: '超时 · 504', err: '错误 · 500', errTip: '临时生图错误（HTTP 500）',
@@ -648,7 +648,7 @@ test('neoBananaPresentation formats all states, auto-expires quota, localizes co
       justNow: '刚刚', minAgo: '5 分钟前', hourAgo: '2 小时前'
     }],
     ['zh-TW', {
-      ready: '就緒', tooltip: 'Neo Banana 已就緒', calls: '5h 內 3 次', readyWithCalls: 'Neo Banana 已就緒 · 5h 內 3 次',
+      ready: '就緒', tooltip: 'Neon Banana 已就緒', calls: '5h 內 3 次', readyWithCalls: 'Neon Banana 已就緒 · 5h 內 3 次',
       quota: '額度已滿', imgTip: '生圖額度已耗盡（HTTP 429）', baseTip: '基礎額度已達上限（HTTP 429）',
       busy: '伺服器忙碌 · 503', busyTip: 'Google 伺服器 gemini-nano-banana-3 容量不足',
       timeout: '逾時 · 504', err: '錯誤 · 500', errTip: '暫時性生圖錯誤（HTTP 500）',
@@ -656,7 +656,7 @@ test('neoBananaPresentation formats all states, auto-expires quota, localizes co
       justNow: '剛剛', minAgo: '5 分鐘前', hourAgo: '2 小時前'
     }],
     ['ja', {
-      ready: '準備完了', tooltip: 'Neo Banana は利用可能です', calls: '直近5時間で 3 回', readyWithCalls: 'Neo Banana は利用可能です · 直近5時間で 3 回',
+      ready: '準備完了', tooltip: 'Neon Banana は利用可能です', calls: '直近5時間で 3 回', readyWithCalls: 'Neon Banana は利用可能です · 直近5時間で 3 回',
       quota: '利用枠上限', imgTip: '画像生成の利用枠を使い切りました（HTTP 429）', baseTip: '基本利用枠の上限に達しました（HTTP 429）',
       busy: 'サーバー混雑 · 503', busyTip: 'Google サーバーの gemini-nano-banana-3 容量が不足しています',
       timeout: 'タイムアウト · 504', err: 'エラー · 500', errTip: '一時的な画像生成エラー（HTTP 500）',
@@ -664,7 +664,7 @@ test('neoBananaPresentation formats all states, auto-expires quota, localizes co
       justNow: 'たった今', minAgo: '5分前', hourAgo: '2時間前'
     }],
     ['ko', {
-      ready: '준비됨', tooltip: 'Neo Banana 사용 가능', calls: '5시간 내 3회', readyWithCalls: 'Neo Banana 사용 가능 · 5시간 내 3회',
+      ready: '준비됨', tooltip: 'Neon Banana 사용 가능', calls: '5시간 내 3회', readyWithCalls: 'Neon Banana 사용 가능 · 5시간 내 3회',
       quota: '한도 도달', imgTip: '이미지 생성 한도를 소진했습니다 (HTTP 429)', baseTip: '기본 할당량 한도에 도달했습니다 (HTTP 429)',
       busy: '서버 혼잡 · 503', busyTip: 'Google 서버 gemini-nano-banana-3 용량이 부족합니다',
       timeout: '시간 초과 · 504', err: '오류 · 500', errTip: '일시적 이미지 생성 오류 (HTTP 500)',

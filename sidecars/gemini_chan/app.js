@@ -380,7 +380,7 @@ function buildNeoBananaRow() {
   icon.textContent = '🍌';
   const title = document.createElement('span');
   title.className = 'neo-banana-title';
-  title.textContent = 'Neo Banana';
+  title.textContent = 'Neon Banana';
   const calls = document.createElement('span');
   calls.id = 'neo-banana-calls';
   calls.className = 'neo-banana-calls';
